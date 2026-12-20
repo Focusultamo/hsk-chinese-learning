@@ -1,0 +1,2123 @@
+/* ==========================================================================
+   HSK 1-6 Standard Course Studio — Interactive Learning Engine
+   Structured into: เนื้อหา · บทสนทนา · แกรมมาร์ · คำศัพท์ · แบบฝึกหัด
+   Supports all 146 official textbook lessons across HSK 1 to HSK 6
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  const LEVELS = [
+    { level: 1, name: "HSK 1", sub: "15 บท · 150 คำ", cefr: "A1", books: ["HSK 1"], desc: "ระดับต้นพื้นฐาน · ทักทาย ชีวิตประจำวัน ตัวเลข วันเวลา พินอินและขีดอักษร" },
+    { level: 2, name: "HSK 2", sub: "15 บท · 300 คำ", cefr: "A2", books: ["HSK 2"], desc: "ระดับต้น · การเดินทาง งาน ช้อปปิ้ง การเปรียบเทียบ บทเสริมผลลัพธ์และประสบการณ์" },
+    { level: 3, name: "HSK 3", sub: "20 บท · 600 คำ", cefr: "B1", books: ["HSK 3"], desc: "ระดับต้นตอนปลาย · รูปประโยค 把 / 被 บทเสริมทิศทาง และประโยคเชื่อมซับซ้อน" },
+    { level: 4, name: "HSK 4", sub: "20 บท (4上/4下) · 1,200 คำ", cefr: "B2", books: ["HSK 4上", "HSK 4下"], desc: "ระดับกลาง · ความคิดเห็น สังคม วัฒนธรรม แยกคำคล้าย และอ่านบทความสั้น" },
+    { level: 5, name: "HSK 5", sub: "36 บท (5上/5下) · 2,500 คำ", cefr: "C1", books: ["HSK 5上", "HSK 5下"], desc: "ระดับกลาง-สูง · บทอ่านเชิงลึก บทสนทนา สำนวนจีน 4 พยางค์ และภาษาเขียน" },
+    { level: 6, name: "HSK 6", sub: "40 บท (6上/6下) · 5,000 คำ", cefr: "C2", books: ["HSK 6上", "HSK 6下"], desc: "ระดับสูง · บทความวรรณกรรม/สังคม บทสนทนาเจาะลึก และจับผิดประโยค (病句辨析)" }
+  ];
+
+  const STORAGE_KEY = "hsk_studio_progress_v1";
+
+  function loadProgress() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          completedLessons: parsed.completedLessons || {},
+          knownWords: parsed.knownWords || {},
+          exerciseScores: parsed.exerciseScores || {},
+          examHistory: parsed.examHistory || [],
+          masteredCore600: parsed.masteredCore600 || {}
+        };
+      }
+    } catch (_) {}
+    return { completedLessons: {}, knownWords: {}, exerciseScores: {}, examHistory: [], masteredCore600: {} };
+  }
+
+  function saveProgress() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.progress));
+    } catch (_) {}
+  }
+
+  function stripTones(str) {
+    return String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  }
+
+  function collectCore600() {
+    const raw = window.HSK_CORE600 || [];
+    // Realistic Zipf curve for spoken Mandarin where top 600 chars = ~80.5% of everyday conversation
+    const rawWeights = raw.map((row) => 1 / Math.pow(row[0] + 2.2, 0.92));
+    const sumW = rawWeights.reduce((a, b) => a + b, 0) || 1;
+    return raw.map((row, i) => ({
+      rank: row[0],
+      char: row[1],
+      pinyin: row[2],
+      pinyinPlain: stripTones(row[2]),
+      en: row[3],
+      th: row[4],
+      wordZh: row[5],
+      wordPinyin: row[6],
+      wordEn: row[7],
+      hsk: row[8],
+      weight: (rawWeights[i] / sumW) * 80.5
+    }));
+  }
+
+  // Merge base textbook data with dedicated Content (เนื้อหา) & Dialogue (บทสนทนา) enrichments
+  function normalizeLesson(raw) {
+    const enrich = (window.HSK_ENRICH || {})[raw.id] || {};
+    const texts = raw.texts || [];
+    let reading = null;
+    let dialogues = [];
+
+    if (raw.level <= 3) {
+      reading = enrich.readingPassage || null;
+      dialogues = texts.map((t, idx) => ({
+        label: t.label || `บทสนทนา ${idx + 1}`,
+        lines: t.lines || []
+      }));
+    } else if (raw.level === 4) {
+      reading = texts[1] || enrich.readingPassage || null;
+      if (texts[0]) dialogues.push({ label: texts[0].label || "บทสนทนา 1", lines: texts[0].lines || [] });
+      if (enrich.extraDialogue) dialogues.push(enrich.extraDialogue);
+    } else {
+      // HSK 5 & 6: main 4-paragraph reading passage goes to เนื้อหา; dedicated dialogues go to บทสนทนา
+      reading = texts[0] || null;
+      if (Array.isArray(enrich.dialogues) && enrich.dialogues.length) {
+        dialogues = enrich.dialogues;
+      } else if (enrich.extraDialogue) {
+        dialogues = [enrich.extraDialogue];
+      }
+    }
+
+    return {
+      ...raw,
+      contentSection: {
+        overviewTh: enrich.overviewTh || raw.summaryTh || "",
+        keyPointsTh: Array.isArray(enrich.keyPointsTh) ? enrich.keyPointsTh : [],
+        usageTipTh: enrich.usageTipTh || "",
+        reading
+      },
+      dialogues
+    };
+  }
+
+  function collectAllLessons() {
+    const d = window.HSK_DATA || {};
+    const all = []
+      .concat(d.hsk1 || [])
+      .concat(d.hsk2 || [])
+      .concat(d.hsk3 || [])
+      .concat(d.hsk4 || [])
+      .concat(d.hsk5a || [])
+      .concat(d.hsk5b || [])
+      .concat(d.hsk6a || [])
+      .concat(d.hsk6b || []);
+    return all.map(normalizeLesson);
+  }
+
+  const state = {
+    lessons: [],
+    byLevel: { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] },
+    core600: [],
+    appMode: "textbook", // "textbook" | "core600" | "vocab" | "exam"
+    level: 1,
+    volumeFilter: "all",
+    searchQuery: "",
+    activeLessonId: "hsk1-1",
+    activeTab: "all",
+    showPinyin: true,
+    toneColors: true,
+    showThai: true,
+    audioSpeed: 0.95,
+    vocabView: "table",
+    flashcardIndex: 0,
+    flashcardFlipped: false,
+    flashcardOnlyUnknown: false,
+    flashcardOrder: null,
+    selectedChar: "",
+    showWatermark: true,
+    brushColor: "ink",
+    warmupRevealed: {},
+    exerciseState: {},
+    vocabBankQuery: "",
+    vocabBankFilter: "all",
+    exam: null,
+    // 600 Core Hanzi (80% Conversation) state
+    core600Set: 1, // 1..12 or 0 for All 600
+    core600View: "grid", // "grid" | "flashcard" | "quiz" | "write"
+    core600Query: "",
+    core600Filter: "all", // "all" | "learning" | "mastered"
+    core600Hsk: 0, // 0 = all
+    core600SelectedRank: 1,
+    core600AutoSpeak: true,
+    core600FcIdx: 0,
+    core600FcFlipped: false,
+    core600FcOnlyUnknown: false,
+    core600FcOrder: null,
+    core600QuizMode: "hanzi2meaning", // "hanzi2meaning" | "meaning2hanzi" | "listen2hanzi"
+    core600Quiz: null,
+    sidebarOpen: false,
+    progress: loadProgress()
+  };
+
+  // ========================================================================
+  // Utilities: HTML Escape, Tone-Colored Pinyin, Deterministic Shuffle, TTS
+  // ========================================================================
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function detectTone(syllable) {
+    if (/[āēīōūǖĀĒĪŌŪǕ]/.test(syllable)) return 1;
+    if (/[áéíóúǘÁÉÍÓÚǗ]/.test(syllable)) return 2;
+    if (/[ǎěǐǒǔǚǍĚǏǑǓǙ]/.test(syllable)) return 3;
+    if (/[àèìòùǜÀÈÌÒÙǛ]/.test(syllable)) return 4;
+    return 5;
+  }
+
+  function renderPinyin(py) {
+    if (!py) return "";
+    if (!state.toneColors) return esc(py);
+    const parts = String(py).split(/(\s+|[,.;:!?'"“”‘’()—–\-·/]+)/);
+    return parts
+      .map((part) => {
+        if (!part || /^(\s+|[,.;:!?'"“”‘’()—–\-·/]+)$/.test(part)) return esc(part);
+        const t = detectTone(part);
+        return `<span class="t${t}">${esc(part)}</span>`;
+      })
+      .join("");
+  }
+
+  function highlightVocabInLine(zhText, vocabList) {
+    if (!zhText || !vocabList || !vocabList.length) return esc(zhText);
+    const sorted = [...vocabList]
+      .filter((v) => v.zh && v.zh.length > 0)
+      .sort((a, b) => b.zh.length - a.zh.length);
+    const escapedWords = sorted.map((v) => v.zh.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!escapedWords.length) return esc(zhText);
+    const regex = new RegExp(`(${escapedWords.join("|")})`, "g");
+    const vocabMap = new Map(sorted.map((v) => [v.zh, v]));
+    return String(zhText)
+      .split(regex)
+      .map((p) => (vocabMap.has(p) ? `<span class="vocab-hit" data-vocab-zh="${esc(p)}" title="คลิกดูคำแปล">${esc(p)}</span>` : esc(p)))
+      .join("");
+  }
+
+  function seededShuffle(arr, seedStr) {
+    const out = arr.map((item, idx) => ({ item, idx }));
+    let seed = 0;
+    for (let i = 0; i < seedStr.length; i++) seed = (seed * 31 + seedStr.charCodeAt(i)) >>> 0;
+    for (let i = out.length - 1; i > 0; i--) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const j = seed % (i + 1);
+      const tmp = out[i]; out[i] = out[j]; out[j] = tmp;
+    }
+    if (out.length > 1 && out.every((x, i) => x.idx === i)) {
+      const tmp = out[0]; out[0] = out[1]; out[1] = tmp;
+    }
+    return out;
+  }
+
+  // Web Speech Chinese TTS
+  let speechQueueTimer = null;
+  function stopSpeech() {
+    if (speechQueueTimer) { clearTimeout(speechQueueTimer); speechQueueTimer = null; }
+    try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (_) {}
+    document.querySelectorAll(".text-line.speaking").forEach((el) => el.classList.remove("speaking"));
+  }
+
+  function speakZh(text, rateOverride, highlightSelector, onEnd) {
+    stopSpeech();
+    if (!text) return;
+    if (highlightSelector) {
+      const el = document.querySelector(highlightSelector);
+      if (el) el.classList.add("speaking");
+    }
+    if (!("speechSynthesis" in window)) { if (onEnd) onEnd(); return; }
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = "zh-CN";
+      u.rate = rateOverride || state.audioSpeed || 0.95;
+      const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      const zhVoice = voices.find((v) => /zh[-_]CN/i.test(v.lang)) || voices.find((v) => /^zh/i.test(v.lang));
+      if (zhVoice) u.voice = zhVoice;
+      const finish = () => {
+        if (highlightSelector) {
+          const el = document.querySelector(highlightSelector);
+          if (el) el.classList.remove("speaking");
+        }
+        if (onEnd) onEnd();
+      };
+      u.onend = finish;
+      u.onerror = finish;
+      window.speechSynthesis.speak(u);
+    } catch (_) {
+      if (onEnd) onEnd();
+    }
+  }
+
+  function playLineBlock(blockKey) {
+    const lesson = getActiveLesson();
+    if (!lesson) return;
+    let lines = [];
+    if (blockKey === "reading") {
+      lines = (lesson.contentSection && lesson.contentSection.reading && lesson.contentSection.reading.lines) || [];
+    } else if (blockKey.startsWith("dlg-")) {
+      const idx = parseInt(blockKey.slice(4), 10);
+      lines = (lesson.dialogues[idx] && lesson.dialogues[idx].lines) || [];
+    }
+    let i = 0;
+    function next() {
+      if (i >= lines.length) { stopSpeech(); return; }
+      const sel = `[data-line-id="${blockKey}-l${i}"]`;
+      const text = lines[i].zh;
+      i++;
+      speakZh(text, state.audioSpeed, sel, () => { speechQueueTimer = setTimeout(next, 260); });
+    }
+    next();
+  }
+
+  // ========================================================================
+  // State Accessors
+  // ========================================================================
+  function getActiveLesson() {
+    return state.lessons.find((l) => l.id === state.activeLessonId) || state.byLevel[state.level][0] || state.lessons[0];
+  }
+
+  function getLessonExState(lessonId) {
+    if (!state.exerciseState[lessonId]) {
+      state.exerciseState[lessonId] = { answers: {}, orderPlaced: {}, checked: {}, scriptOpen: {} };
+    }
+    return state.exerciseState[lessonId];
+  }
+
+  function wordKey(lessonId, zh) { return `${lessonId}::${zh}`; }
+
+  function getLevelStats(level) {
+    const list = state.byLevel[level] || [];
+    const done = list.filter((l) => state.progress.completedLessons[l.id]).length;
+    return { total: list.length, done, pct: list.length ? Math.round((done / list.length) * 100) : 0 };
+  }
+
+  function updateHeaderProgress() {
+    const total = state.lessons.length;
+    const done = Object.keys(state.progress.completedLessons).filter((id) => state.progress.completedLessons[id]).length;
+    const badge = document.getElementById("overall-progress-badge");
+    if (badge) badge.textContent = `เรียนจบ ${done} / ${total} บท`;
+  }
+
+  function renderLevelStrip() {
+    const container = document.getElementById("level-strip-inner");
+    if (!container) return;
+    container.innerHTML = LEVELS.map((lv) => {
+      const stats = getLevelStats(lv.level);
+      const isActive = state.level === lv.level;
+      return `
+        <button class="level-pill ${isActive ? "active" : ""}" data-select-level="${lv.level}" type="button">
+          <div class="level-pill-top">
+            <span class="level-pill-name">${lv.name}</span>
+            <span class="badge ${isActive ? "badge-seal" : "badge-neutral"}">${lv.cefr}</span>
+          </div>
+          <div class="level-pill-meta">${lv.sub} · ${stats.done}/${stats.total} บท</div>
+          <div class="level-mini-bar"><span style="width:${stats.pct}%"></span></div>
+        </button>
+      `;
+    }).join("");
+  }
+
+  function render() {
+    updateHeaderProgress();
+    renderLevelStrip();
+
+    document.querySelectorAll(".mode-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.appMode === state.appMode);
+    });
+
+    const root = document.getElementById("app-root");
+    if (!root) return;
+
+    if (state.appMode === "textbook") renderTextbookView(root);
+    else if (state.appMode === "core600") renderCore600View(root);
+    else if (state.appMode === "vocab") renderVocabBankView(root);
+    else renderMockExamView(root);
+  }
+
+  // ========================================================================
+  // MODE 1: Textbook View (Sidebar + Structured Lesson Sections)
+  // ========================================================================
+  function renderTextbookView(root) {
+    const levelInfo = LEVELS.find((x) => x.level === state.level);
+    const levelLessons = state.byLevel[state.level] || [];
+    const lesson = getActiveLesson();
+
+    if (!lesson) {
+      root.innerHTML = `<div class="fullpage-container"><div class="card">กำลังโหลดข้อมูลบทเรียน...</div></div>`;
+      return;
+    }
+
+    const q = state.searchQuery.trim().toLowerCase();
+    const filtered = levelLessons.filter((item) => {
+      if (state.volumeFilter !== "all" && item.book !== state.volumeFilter) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.titleTh.toLowerCase().includes(q) ||
+        item.pinyin.toLowerCase().includes(q) ||
+        String(item.lesson) === q ||
+        (item.vocab || []).some((v) => v.zh.includes(q) || v.th.toLowerCase().includes(q))
+      );
+    });
+
+    const units = [];
+    const unitMap = new Map();
+    filtered.forEach((item) => {
+      const u = item.unit || item.book;
+      if (!unitMap.has(u)) {
+        const grp = { unit: u, items: [] };
+        unitMap.set(u, grp);
+        units.push(grp);
+      }
+      unitMap.get(u).items.push(item);
+    });
+
+    const stats = getLevelStats(state.level);
+    const hasMultiBooks = levelInfo.books.length > 1;
+    const isDone = !!state.progress.completedLessons[lesson.id];
+    const lessonIdx = levelLessons.findIndex((l) => l.id === lesson.id);
+    const prevLesson = lessonIdx > 0 ? levelLessons[lessonIdx - 1] : null;
+    const nextLesson = lessonIdx >= 0 && lessonIdx < levelLessons.length - 1 ? levelLessons[lessonIdx + 1] : null;
+
+    const sidebarHtml = `
+      <aside class="sidebar ${state.sidebarOpen ? "open" : ""}" id="chapter-sidebar" aria-label="สารบัญบทเรียน">
+        <div class="sidebar-header">
+          <div class="sidebar-book-info">
+            <span class="sidebar-book-title">สารบัญ ${levelInfo.name}</span>
+            <span class="sidebar-book-stats">${stats.done}/${stats.total} บท (${stats.pct}%)</span>
+          </div>
+          <input id="chapter-search" class="search-input" type="search" placeholder="ค้นหาบท ชื่อเรื่อง หรือคำศัพท์..." value="${esc(state.searchQuery)}" />
+          ${
+            hasMultiBooks
+              ? `<div class="volume-filter">
+                  <button class="vol-btn ${state.volumeFilter === "all" ? "active" : ""}" data-vol="all" type="button">ทั้งหมด</button>
+                  ${levelInfo.books
+                    .map(
+                      (bk) =>
+                        `<button class="vol-btn ${state.volumeFilter === bk ? "active" : ""}" data-vol="${esc(bk)}" type="button">${esc(bk.replace("HSK ", "เล่ม "))}</button>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </div>
+        <div class="chapter-list">
+          ${
+            units.length === 0
+              ? `<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">ไม่พบบทเรียนที่ค้นหา</div>`
+              : units
+                  .map(
+                    (g) => `
+                <div class="unit-group">
+                  <div class="unit-heading">${esc(g.unit)}</div>
+                  ${g.items
+                    .map((item) => {
+                      const active = item.id === lesson.id;
+                      const done = !!state.progress.completedLessons[item.id];
+                      const sc = state.progress.exerciseScores[item.id];
+                      return `
+                        <button class="chapter-item ${active ? "active" : ""} ${done ? "done" : ""}" data-select-lesson="${esc(item.id)}" type="button">
+                          <span class="chapter-num">${done ? "✓" : item.lesson}</span>
+                          <span class="chapter-meta">
+                            <span class="chapter-zh" style="display:block;">第${item.lesson}课 ${esc(item.title)}</span>
+                            <span class="chapter-th" style="display:block;">${esc(item.titleTh)}</span>
+                          </span>
+                          ${sc ? `<span class="chapter-score-badge">${sc.score}/${sc.total}</span>` : ""}
+                        </button>
+                      `;
+                    })
+                    .join("")}
+                </div>`
+                  )
+                  .join("")
+          }
+        </div>
+      </aside>
+    `;
+
+    const tabContentHtml = renderLessonTabContent(lesson);
+
+    root.innerHTML = `
+      <div class="workspace">
+        ${sidebarHtml}
+        <main class="main-content">
+          <section class="lesson-header-card">
+            <div class="lesson-breadcrumbs">
+              <div class="tag-row">
+                <span class="badge badge-seal">${esc(lesson.book)}</span>
+                <span class="badge badge-ink">第 ${lesson.lesson} 课 · บทที่ ${lesson.lesson}</span>
+                <span class="badge badge-neutral">${esc(lesson.unit)}</span>
+              </div>
+              <div class="lesson-header-actions">
+                <button class="btn btn-sm" id="speak-title-btn" type="button">🔊 ฟังชื่อบท</button>
+                <button class="btn btn-sm ${isDone ? "btn-jade" : ""}" id="toggle-complete-btn" type="button">
+                  ${isDone ? "✓ เรียนจบบทนี้แล้ว" : "○ ทำเครื่องหมายว่าเรียนจบ"}
+                </button>
+              </div>
+            </div>
+            <div class="lesson-title-block">
+              <div>
+                <h2 class="lesson-title-zh">${esc(lesson.title)}</h2>
+                <div class="lesson-title-pinyin">${renderPinyin(lesson.pinyin)}</div>
+                <p class="lesson-title-th">${esc(lesson.titleTh)}</p>
+                <p class="lesson-summary">${esc(lesson.summaryTh)}</p>
+              </div>
+            </div>
+          </section>
+
+          <nav class="lesson-tabs" aria-label="หัวข้อในบทเรียน">
+            <button class="tab-btn ${state.activeTab === "all" ? "active" : ""}" data-tab="all" type="button">
+              📖 ครบทุกหัวข้อ
+            </button>
+            <button class="tab-btn ${state.activeTab === "content" ? "active" : ""}" data-tab="content" type="button">
+              ① เนื้อหา <span class="tab-count">课文</span>
+            </button>
+            <button class="tab-btn ${state.activeTab === "dialogue" ? "active" : ""}" data-tab="dialogue" type="button">
+              ② บทสนทนา <span class="tab-count">${(lesson.dialogues || []).length}</span>
+            </button>
+            <button class="tab-btn ${state.activeTab === "grammar" ? "active" : ""}" data-tab="grammar" type="button">
+              ③ แกรมมาร์ <span class="tab-count">${(lesson.grammar || []).length}</span>
+            </button>
+            <button class="tab-btn ${state.activeTab === "vocab" ? "active" : ""}" data-tab="vocab" type="button">
+              ④ คำศัพท์ <span class="tab-count">${(lesson.vocab || []).length}</span>
+            </button>
+            <button class="tab-btn ${state.activeTab === "exercises" ? "active" : ""}" data-tab="exercises" type="button">
+              ⑤ แบบฝึกหัด <span class="tab-count">${(lesson.exercises || []).length}</span>
+            </button>
+          </nav>
+
+          <div id="lesson-tab-body">${tabContentHtml}</div>
+
+          <div class="lesson-footer-nav">
+            <div>
+              ${
+                prevLesson
+                  ? `<button class="btn" data-select-lesson="${esc(prevLesson.id)}" type="button">← บทก่อนหน้า: 第${prevLesson.lesson}课 ${esc(prevLesson.title)}</button>`
+                  : `<span></span>`
+              }
+            </div>
+            <div>
+              ${
+                nextLesson
+                  ? `<button class="btn btn-primary" data-select-lesson="${esc(nextLesson.id)}" type="button">บทถัดไป: 第${nextLesson.lesson}课 ${esc(nextLesson.title)} →</button>`
+                  : `<button class="btn btn-jade" data-app-mode="exam" type="button">🎉 จบระดับ ${levelInfo.name} · ไปทำข้อสอบจำลอง →</button>`
+              }
+            </div>
+          </div>
+        </main>
+      </div>
+    `;
+
+    const backdrop = document.getElementById("sidebar-backdrop");
+    if (backdrop) backdrop.classList.toggle("open", state.sidebarOpen);
+
+    // Initialize Tianzige writing canvas whenever the Vocab section is rendered ("all" or "vocab")
+    if (state.activeTab === "all" || state.activeTab === "vocab") {
+      initTianzigeBoard();
+    }
+  }
+
+  // ========================================================================
+  // Shared Reading Display Toolbar (Pinyin / Tones / Thai / Speed)
+  // ========================================================================
+  function renderReadingToolbar() {
+    return `
+      <div class="reading-toolbar">
+        <div class="toggle-group">
+          <button class="pill-toggle ${state.showPinyin ? "on" : ""}" data-toggle="showPinyin" type="button">พินอิน (拼音)</button>
+          <button class="pill-toggle ${state.toneColors ? "on" : ""}" data-toggle="toneColors" type="button">สีวรรณยุกต์</button>
+          <button class="pill-toggle ${state.showThai ? "on" : ""}" data-toggle="showThai" type="button">คำแปลไทย</button>
+          <button class="pill-toggle ${state.audioSpeed < 0.85 ? "on" : ""}" data-toggle="slowAudio" type="button">
+            ${state.audioSpeed < 0.85 ? "🐢 เสียงช้า 0.75x" : "⚡ ความเร็วปกติ 1.0x"}
+          </button>
+        </div>
+        ${
+          state.toneColors
+            ? `<div class="tone-legend">
+                <span class="t1">● เสียง 1 (ā)</span>
+                <span class="t2">● เสียง 2 (á)</span>
+                <span class="t3">● เสียง 3 (ǎ)</span>
+                <span class="t4">● เสียง 4 (à)</span>
+              </div>`
+            : ""
+        }
+      </div>
+    `;
+  }
+
+  function renderLinesBlock(block, blockKey, badgeText, badgeCls, lesson) {
+    if (!block || !block.lines || !block.lines.length) return "";
+    const cleanTitle = (block.label || "").replace(/^(课文|บทสนทนา)\s*\d*\s*·?\s*/, "") || block.label;
+    return `
+      <div class="card">
+        <div class="card-header">
+          <h4 class="card-title"><span class="badge ${badgeCls}">${esc(badgeText)}</span> ${esc(cleanTitle)}</h4>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-sm btn-primary" data-play-block="${esc(blockKey)}" type="button">▶ ฟังทั้งบท</button>
+            <button class="btn btn-sm" data-stop-audio="1" type="button">■ หยุด</button>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px;">
+          💡 คำที่มีเส้นประด้านล่างคือคำศัพท์ใหม่ (生词) — คลิกเพื่อดูความหมายทันที
+        </div>
+        <div>
+          ${block.lines
+            .map(
+              (line, lIdx) => `
+            <div class="text-line" data-line-id="${esc(blockKey)}-l${lIdx}">
+              <span class="speaker-tag">${esc(line.speaker || "A")}</span>
+              <div class="line-body">
+                <div class="line-zh">${highlightVocabInLine(line.zh, lesson.vocab)}</div>
+                ${state.showPinyin ? `<div class="line-py">${renderPinyin(line.pinyin)}</div>` : ""}
+                ${state.showThai ? `<div class="line-th">${esc(line.th)}</div>` : ""}
+              </div>
+              <button class="icon-btn btn-sm" data-speak-line="${esc(blockKey)}-l${lIdx}" data-speak="${esc(line.zh)}" type="button" title="ฟังประโยคนี้">🔊</button>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // Lesson Section Renderers: ALL / เนื้อหา / บทสนทนา / แกรมมาร์ / คำศัพท์ / แบบฝึกหัด
+  // ========================================================================
+  function renderLessonTabContent(lesson) {
+    if (state.activeTab === "all") {
+      return `
+        <div class="quick-jump-bar" aria-label="ข้ามไปยังหัวข้อ">
+          <span style="font-size:12px;color:var(--text-muted);font-weight:600;">ข้ามไปยังส่วน:</span>
+          <a class="jump-pill" href="#sec-content">① เนื้อหา</a>
+          <a class="jump-pill" href="#sec-dialogue">② บทสนทนา</a>
+          <a class="jump-pill" href="#sec-grammar">③ แกรมมาร์</a>
+          <a class="jump-pill" href="#sec-vocab">④ คำศัพท์</a>
+          <a class="jump-pill" href="#sec-exercises">⑤ แบบฝึกหัด</a>
+        </div>
+        ${renderReadingToolbar()}
+        <section id="sec-content" class="section-block">
+          <div class="section-banner">
+            <h3 class="section-banner-title"><span class="badge badge-seal">ส่วนที่ 1</span> เนื้อหาประจำบท (课文与核心内容)</h3>
+            <button class="btn btn-sm" data-tab="content" type="button">ดูเฉพาะส่วนนี้</button>
+          </div>
+          ${renderSectionContent(lesson, false)}
+        </section>
+        <section id="sec-dialogue" class="section-block">
+          <div class="section-banner sec-dialogue">
+            <h3 class="section-banner-title"><span class="badge badge-ink">ส่วนที่ 2</span> บทสนทนา (情景对话)</h3>
+            <button class="btn btn-sm" data-tab="dialogue" type="button">ดูเฉพาะส่วนนี้</button>
+          </div>
+          ${renderSectionDialogue(lesson, false)}
+        </section>
+        <section id="sec-grammar" class="section-block">
+          <div class="section-banner sec-grammar">
+            <h3 class="section-banner-title"><span class="badge badge-ochre">ส่วนที่ 3</span> แกรมมาร์และหลักการใช้ (语法与辨析)</h3>
+            <button class="btn btn-sm" data-tab="grammar" type="button">ดูเฉพาะส่วนนี้</button>
+          </div>
+          ${renderSectionGrammar(lesson)}
+        </section>
+        <section id="sec-vocab" class="section-block">
+          <div class="section-banner sec-vocab">
+            <h3 class="section-banner-title"><span class="badge badge-jade">ส่วนที่ 4</span> คำศัพท์ บัตรคำ และฝึกคัดอักษร (生词与写字)</h3>
+            <button class="btn btn-sm" data-tab="vocab" type="button">ดูเฉพาะส่วนนี้</button>
+          </div>
+          ${renderSectionVocab(lesson)}
+        </section>
+        <section id="sec-exercises" class="section-block">
+          <div class="section-banner sec-exercise">
+            <h3 class="section-banner-title"><span class="badge badge-seal">ส่วนที่ 5</span> แบบฝึกหัดท้ายบท (课后练习)</h3>
+            <button class="btn btn-sm" data-tab="exercises" type="button">ดูเฉพาะส่วนนี้</button>
+          </div>
+          ${renderSectionExercises(lesson)}
+        </section>
+      `;
+    }
+    if (state.activeTab === "content") return renderSectionContent(lesson, true);
+    if (state.activeTab === "dialogue") return renderSectionDialogue(lesson, true);
+    if (state.activeTab === "grammar") return renderSectionGrammar(lesson);
+    if (state.activeTab === "vocab") return renderSectionVocab(lesson);
+    if (state.activeTab === "exercises") return renderSectionExercises(lesson);
+    return "";
+  }
+
+  // SECTION 1: เนื้อหา (Lesson Content, Core Reading, Warm-up, Culture/Phonetics)
+  function renderSectionContent(lesson, showToolbar) {
+    const cs = lesson.contentSection || {};
+    const sp = lesson.special || {};
+    const culturePoint = (sp.points && sp.points[1]) || null;
+
+    const overviewCard = `
+      <div class="card">
+        <div class="card-header">
+          <h4 class="card-title"><span class="badge badge-seal">สาระสำคัญ</span> ภาพรวมเนื้อหาบทที่ ${lesson.lesson}</h4>
+          <span class="badge badge-neutral">${esc(lesson.book)}</span>
+        </div>
+        <p style="margin:0;font-size:15px;line-height:1.7;color:var(--text-main);">${esc(cs.overviewTh || lesson.summaryTh)}</p>
+        ${
+          cs.keyPointsTh && cs.keyPointsTh.length
+            ? `<div style="margin-top:14px;">
+                <div style="font-size:12.5px;font-weight:700;color:var(--text-muted);">ประเด็นหลักที่ต้องรู้ในบทนี้:</div>
+                <ul class="key-points-list">
+                  ${cs.keyPointsTh.map((pt, i) => `<li><span class="badge badge-jade">${i + 1}</span><span>${esc(pt)}</span></li>`).join("")}
+                </ul>
+              </div>`
+            : ""
+        }
+        ${cs.usageTipTh ? `<div class="usage-tip-box">💡 ${esc(cs.usageTipTh)}</div>` : ""}
+      </div>
+    `;
+
+    const warmupCard = `
+      <div class="card">
+        <div class="card-header">
+          <h4 class="card-title"><span class="badge badge-ochre">热身</span> คำสำคัญอุ่นเครื่องก่อนเรียน</h4>
+          <span style="font-size:12px;color:var(--text-muted);">แตะการ์ดเพื่อฟังเสียงและเปิดคำแปล</span>
+        </div>
+        <div class="warmup-grid">
+          ${(lesson.warmup || [])
+            .map((w, idx) => {
+              const key = `${lesson.id}-w-${idx}`;
+              const shown = !!state.warmupRevealed[key];
+              return `
+                <button class="warmup-card" data-warmup-key="${esc(key)}" data-speak="${esc(w.zh)}" type="button">
+                  <div class="warmup-zh">${esc(w.zh)}</div>
+                  <div class="warmup-py">${state.showPinyin ? renderPinyin(w.pinyin) : "คลิกเพื่อฟังเสียง"}</div>
+                  <div class="warmup-th">${shown ? `✓ ${esc(w.th)}` : "แตะเพื่อดูความหมายภาษาไทย"}</div>
+                </button>
+              `;
+            })
+            .join("")}
+        </div>
+      </div>
+    `;
+
+    const readingHtml = cs.reading
+      ? (showToolbar ? renderReadingToolbar() : "") +
+        renderLinesBlock(cs.reading, "reading", lesson.level >= 5 ? "课文 · บทอ่านหลัก" : "短文 · บทอ่านเนื้อหา", "badge-seal", lesson)
+      : "";
+
+    const cultureCard = culturePoint
+      ? `
+      <div class="card">
+        <div class="card-header">
+          <h4 class="card-title"><span class="badge badge-ochre">ความรู้เสริม</span> ${esc(culturePoint.heading)}</h4>
+        </div>
+        <p style="margin:0;font-size:14px;line-height:1.65;color:var(--text-main);">${esc(culturePoint.content)}</p>
+        ${
+          culturePoint.items && culturePoint.items.length
+            ? `<ul class="special-item-list">${culturePoint.items.map((it) => `<li>${esc(it)}</li>`).join("")}</ul>`
+            : ""
+        }
+      </div>
+    `
+      : "";
+
+    return overviewCard + readingHtml + warmupCard + cultureCard;
+  }
+
+  // SECTION 2: บทสนทนา (Dialogues)
+  function renderSectionDialogue(lesson, showToolbar) {
+    const dlgs = lesson.dialogues || [];
+    if (!dlgs.length) {
+      return `<div class="card" style="color:var(--text-muted);">ไม่พบบทสนทนาในบทเรียนนี้</div>`;
+    }
+    return (
+      (showToolbar ? renderReadingToolbar() : "") +
+      dlgs
+        .map((dlg, idx) => renderLinesBlock(dlg, `dlg-${idx}`, `บทสนทนา ${idx + 1}`, "badge-ink", lesson))
+        .join("")
+    );
+  }
+
+  // SECTION 3: แกรมมาร์ (Grammar + Synonym/Phonetic Rules)
+  function renderSectionGrammar(lesson) {
+    const sp = lesson.special || {};
+    const grammarComparePoint = (sp.points && sp.points[0]) || null;
+
+    const grammarCards = (lesson.grammar || [])
+      .map(
+        (g, idx) => `
+      <div class="grammar-box">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge badge-ochre">แกรมมาร์ ${idx + 1} · 语言点</span>
+          <h4 style="margin:0;font-size:17px;">${esc(g.title)}</h4>
+        </div>
+        <div class="grammar-pattern">${esc(g.pattern)}</div>
+        <p style="margin:4px 0 12px;color:var(--text-main);line-height:1.65;">${esc(g.explanation)}</p>
+        <div>
+          <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:4px;">ตัวอย่างประโยค (例句)</div>
+          ${(g.examples || [])
+            .map(
+              (ex) => `
+            <div class="grammar-example">
+              <div>
+                <div style="font-size:17px;font-weight:600;color:var(--text-main);">${esc(ex.zh)}</div>
+                <div style="font-size:13.5px;color:var(--text-muted);">${renderPinyin(ex.pinyin)}</div>
+                <div style="font-size:13.5px;color:var(--accent-ink);margin-top:2px;">${esc(ex.th)}</div>
+              </div>
+              <button class="icon-btn btn-sm" data-speak="${esc(ex.zh)}" type="button" title="ฟังประโยคตัวอย่าง">🔊</button>
+            </div>
+          `
+            )
+            .join("")}
+        </div>
+      </div>
+    `
+      )
+      .join("");
+
+    const compareCard = grammarComparePoint
+      ? `
+      <div class="card">
+        <div class="card-header">
+          <h4 class="card-title"><span class="badge badge-ink">จุดเน้น & ข้อควรระวัง</span> ${esc(grammarComparePoint.heading)}</h4>
+        </div>
+        <p style="margin:0;font-size:14px;line-height:1.65;color:var(--text-main);">${esc(grammarComparePoint.content)}</p>
+        ${
+          grammarComparePoint.items && grammarComparePoint.items.length
+            ? `<ul class="special-item-list">${grammarComparePoint.items.map((it) => `<li>${esc(it)}</li>`).join("")}</ul>`
+            : ""
+        }
+      </div>
+    `
+      : "";
+
+    return grammarCards + compareCard;
+  }
+
+  // SECTION 4: คำศัพท์ (Vocabulary Table + Flashcards + Tianzige Writing Board)
+  function renderSectionVocab(lesson) {
+    const vocab = lesson.vocab || [];
+    const knownCount = vocab.filter((v) => state.progress.knownWords[wordKey(lesson.id, v.zh)]).length;
+
+    const headerBar = `
+      <div class="card" style="padding:14px 18px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div>
+            <strong>คำศัพท์ประจำบท (生词)</strong>
+            <span style="margin-left:8px;font-size:13px;color:var(--text-muted);">จำได้แล้ว ${knownCount} / ${vocab.length} คำ</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-sm ${state.vocabView === "table" ? "btn-primary" : ""}" data-vocab-view="table" type="button">📋 ตารางคำศัพท์</button>
+            <button class="btn btn-sm ${state.vocabView === "flashcard" ? "btn-primary" : ""}" data-vocab-view="flashcard" type="button">🃏 บัตรคำ (Flashcards)</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    let vocabBody = "";
+    if (state.vocabView === "flashcard") {
+      let deck = vocab.map((v, i) => ({ ...v, _origIdx: i }));
+      if (state.flashcardOnlyUnknown) {
+        deck = deck.filter((v) => !state.progress.knownWords[wordKey(lesson.id, v.zh)]);
+      }
+      if (state.flashcardOrder && state.flashcardOrder.lessonId === lesson.id && !state.flashcardOnlyUnknown) {
+        deck = state.flashcardOrder.indices.map((idx) => ({ ...vocab[idx], _origIdx: idx })).filter(Boolean);
+      }
+      if (deck.length === 0) {
+        vocabBody = `
+          <div class="card" style="text-align:center;padding:32px;">
+            <div style="font-size:28px;margin-bottom:8px;">🎉</div>
+            <h4>ยอดเยี่ยม! คุณจำคำศัพท์ครบทุกคำในบทนี้แล้ว</h4>
+            <button class="btn btn-primary" data-fc-filter="all" type="button" style="margin-top:10px;">ทบทวนทั้งหมดอีกครั้ง</button>
+          </div>`;
+      } else {
+        const idx = Math.max(0, Math.min(state.flashcardIndex, deck.length - 1));
+        const card = deck[idx];
+        const isKnown = !!state.progress.knownWords[wordKey(lesson.id, card.zh)];
+        vocabBody = `
+          <div class="card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+              <span class="badge badge-neutral">ใบที่ ${idx + 1} / ${deck.length}</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-sm ${state.flashcardOnlyUnknown ? "btn-primary" : ""}" data-fc-filter="${state.flashcardOnlyUnknown ? "all" : "unknown"}" type="button">
+                  ${state.flashcardOnlyUnknown ? "แสดงเฉพาะคำที่ยังไม่จำ ✓" : "กรองเฉพาะคำที่ยังไม่จำ"}
+                </button>
+                <button class="btn btn-sm" data-fc-shuffle="1" type="button">🔀 สลับการ์ด</button>
+              </div>
+            </div>
+            <div class="flashcard-stage">
+              <div class="flashcard" id="flashcard-box" data-fc-flip="1">
+                <span class="badge badge-ink">${esc(card.pos)} · ${esc(card.posTh)}</span>
+                <div class="flashcard-zh">${esc(card.zh)}</div>
+                ${
+                  state.flashcardFlipped
+                    ? `<div class="flashcard-py">${renderPinyin(card.pinyin)}</div>
+                       <div class="flashcard-th">${esc(card.th)}</div>
+                       <div style="font-size:14px;color:var(--text-muted);margin-top:8px;max-width:440px;">ตัวอย่าง: ${esc(card.ex)}</div>`
+                    : `<div style="font-size:13px;color:var(--text-muted);margin-top:10px;">แตะการ์ดเพื่อดูพินอิน ความหมาย และตัวอย่างประโยค</div>`
+                }
+              </div>
+              <div class="flashcard-controls">
+                <button class="btn" data-fc-nav="-1" type="button">← ก่อนหน้า</button>
+                <button class="btn" data-speak="${esc(card.zh)}" type="button">🔊 ฟังเสียงคำ</button>
+                <button class="btn ${isKnown ? "btn-jade" : ""}" data-toggle-known="${esc(card.zh)}" type="button">${isKnown ? "✓ จำได้แล้ว" : "○ จำได้แล้ว"}</button>
+                <button class="btn btn-primary" data-fc-nav="1" type="button">ถัดไป →</button>
+              </div>
+            </div>
+          </div>`;
+      }
+    } else {
+      vocabBody = `
+        <div class="card" style="padding:0;overflow:hidden;">
+          <div class="vocab-table-wrap">
+            <table class="vocab-table">
+              <thead>
+                <tr>
+                  <th style="width:44px;">#</th>
+                  <th>อักษรจีน (生词)</th>
+                  <th>พินอิน (拼音)</th>
+                  <th>ชนิดคำ</th>
+                  <th>ความหมาย & ประโยคตัวอย่าง</th>
+                  <th style="width:128px;text-align:right;">ฝึกฝน</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${vocab
+                  .map((v, i) => {
+                    const isKnown = !!state.progress.knownWords[wordKey(lesson.id, v.zh)];
+                    return `
+                      <tr>
+                        <td style="color:var(--text-muted);font-weight:600;">${i + 1}</td>
+                        <td><div class="vocab-word-zh">${esc(v.zh)}</div></td>
+                        <td style="font-weight:600;white-space:nowrap;">${renderPinyin(v.pinyin)}</td>
+                        <td><span class="badge badge-neutral">${esc(v.pos)} · ${esc(v.posTh)}</span></td>
+                        <td>
+                          <div style="font-weight:600;color:var(--text-main);">${esc(v.th)}</div>
+                          <div class="vocab-ex">
+                            <span>${esc(v.ex)}</span>
+                            <button class="icon-btn btn-sm" style="padding:2px 6px;margin-left:4px;" data-speak="${esc(v.ex)}" type="button" title="ฟังประโยคตัวอย่าง">🔊</button>
+                          </div>
+                        </td>
+                        <td style="text-align:right;white-space:nowrap;">
+                          <button class="icon-btn btn-sm" data-speak="${esc(v.zh)}" type="button" title="ฟังเสียงคำศัพท์">🔊</button>
+                          <button class="btn btn-sm ${isKnown ? "btn-jade" : ""}" data-toggle-known="${esc(v.zh)}" type="button" style="margin-left:4px;">${isKnown ? "✓ จำได้" : "จำได้"}</button>
+                        </td>
+                      </tr>
+                    `;
+                  })
+                  .join("")}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    // Tianzige Writing Board right inside Vocab section!
+    const sp = lesson.special || {};
+    const chars = (sp.practiceChars && sp.practiceChars.length)
+      ? sp.practiceChars
+      : vocab.map((v) => v.zh[0]).filter(Boolean).slice(0, 5);
+    if (!state.selectedChar || !chars.includes(state.selectedChar)) {
+      state.selectedChar = chars[0] || "汉";
+    }
+
+    const writingBoard = `
+      <div class="card">
+        <div class="card-header">
+          <h4 class="card-title"><span class="badge badge-seal">写汉字</span> กระดานฝึกคัดอักษรจีนในตารางเถียนจื้อเก๋อ (田字格)</h4>
+          <span style="font-size:12px;color:var(--text-muted);">เลือกตัวอักษรจากคำศัพท์ประจำบทแล้วลากเขียนตามลายน้ำ</span>
+        </div>
+        <div class="tianzige-panel">
+          <div class="tianzige-wrap">
+            <canvas id="tianzige-canvas" class="tianzige-canvas" width="480" height="480"></canvas>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+              <button class="btn btn-sm" id="tz-undo" type="button">↩ ย้อนกลับ</button>
+              <button class="btn btn-sm" id="tz-clear" type="button">🗑 ล้างกระดาน</button>
+              <button class="btn btn-sm ${state.showWatermark ? "btn-primary" : ""}" id="tz-watermark" type="button">
+                ${state.showWatermark ? "👁 ซ่อนลายน้ำ" : "👁 แสดงลายน้ำ"}
+              </button>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:13px;font-weight:700;color:var(--text-muted);">เลือกอักษรประจำบทเพื่อฝึกคัด:</div>
+            <div class="char-picker">
+              ${chars.map((ch) => `<button class="char-chip ${state.selectedChar === ch ? "active" : ""}" data-pick-char="${esc(ch)}" type="button">${esc(ch)}</button>`).join("")}
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+              <button class="btn btn-sm" data-speak="${esc(state.selectedChar)}" type="button">🔊 ฟังเสียงอักษร 「${esc(state.selectedChar)}」</button>
+              <button class="btn btn-sm ${state.brushColor === "ink" ? "btn-primary" : ""}" data-brush="ink" type="button">🖋 หมึกดำ</button>
+              <button class="btn btn-sm ${state.brushColor === "red" ? "btn-primary" : ""}" data-brush="red" type="button">🖌 หมึกแดงชาด</button>
+            </div>
+            <div style="padding:12px 14px;border-radius:10px;background:var(--bg-subtle);font-size:13px;color:var(--text-muted);line-height:1.6;">
+              <strong>หลักลำดับขีดพื้นฐาน (笔顺规则):</strong> ขีดนอนก่อนขีดตั้ง (先横后竖) · ลากซ้ายก่อนขวา (先撇后捺) · บนลงล่าง (从上到下) · ซ้ายไปขวา (从左到右) · นอกเข้าในแล้วค่อยปิดกรอบ (先外后内再封口)
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    return headerBar + vocabBody + writingBoard;
+  }
+
+  // SECTION 5: แบบฝึกหัด (Workbook Exercises)
+  function renderSectionExercises(lesson) {
+    const exList = lesson.exercises || [];
+    const exSt = getLessonExState(lesson.id);
+
+    let correctCount = 0;
+    let answeredCount = 0;
+    exList.forEach((_, idx) => {
+      if (exSt.checked[idx] !== undefined) {
+        answeredCount++;
+        if (exSt.checked[idx] === true) correctCount++;
+      }
+    });
+
+    const summaryBar = `
+      <div class="card" style="padding:14px 18px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <strong>แบบฝึกหัดท้ายบท (练习册)</strong>
+            <span style="margin-left:10px;font-size:13px;color:var(--text-muted);">
+              ตอบแล้ว ${answeredCount}/${exList.length} ข้อ · คะแนน <strong style="color:var(--accent-jade);">${correctCount}/${exList.length}</strong>
+            </span>
+          </div>
+          <button class="btn btn-sm" data-reset-ex="1" type="button">↻ ทำแบบฝึกหัดใหม่</button>
+        </div>
+      </div>
+    `;
+
+    return summaryBar + exList.map((ex, idx) => renderSingleExerciseCard(ex, idx, lesson.id, exSt, false)).join("");
+  }
+
+  function renderSingleExerciseCard(ex, idx, scopeId, exSt, isExam) {
+    const isChecked = exSt.checked[idx] !== undefined;
+    const isOk = exSt.checked[idx] === true;
+    const typeLabels = {
+      listening: { tag: "听力 · การฟัง", cls: "badge-seal" },
+      choice: { tag: "选词填空 · คำศัพท์และแกรมมาร์", cls: "badge-ink" },
+      order: { tag: "连词成句 · เรียงคำเป็นประโยค", cls: "badge-ochre" },
+      reading: { tag: "阅读 / 辨析 · การอ่านและวิเคราะห์", cls: "badge-jade" }
+    };
+    const meta = typeLabels[ex.type] || { tag: "练习", cls: "badge-neutral" };
+    const statusClass = isChecked ? (isOk ? "is-correct" : "is-wrong") : "";
+
+    let bodyHtml = "";
+    if (ex.type === "listening") {
+      const showScript = !!exSt.scriptOpen[idx] || isChecked;
+      bodyHtml = `
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;">
+          <button class="btn btn-primary btn-sm" data-speak="${esc(ex.audioZh)}" data-rate="0.95" type="button">🔊 ฟังเสียง (ปกติ)</button>
+          <button class="btn btn-sm" data-speak="${esc(ex.audioZh)}" data-rate="0.72" type="button">🐢 ฟังช้า (0.7x)</button>
+          <button class="btn btn-sm" data-toggle-script="${idx}" type="button">${showScript ? "ซ่อนสคริปต์" : "📄 ดูข้อความเสียง"}</button>
+        </div>
+        ${
+          showScript
+            ? `<div class="passage-box" style="margin-top:8px;">
+                <div>${esc(ex.audioZh)}</div>
+                <div style="font-size:13px;color:var(--text-muted);margin-top:2px;">${renderPinyin(ex.audioPinyin)}</div>
+              </div>`
+            : ""
+        }
+        <div style="font-weight:600;margin-top:10px;font-size:15px;">${esc(ex.question)}</div>
+        ${renderOptionsGrid(ex, idx, exSt)}
+      `;
+    } else if (ex.type === "choice") {
+      bodyHtml = `<div class="passage-box">${esc(ex.question)}</div>${renderOptionsGrid(ex, idx, exSt)}`;
+    } else if (ex.type === "reading") {
+      bodyHtml = `
+        ${ex.passage ? `<div class="passage-box">${esc(ex.passage)}</div>` : ""}
+        <div style="font-weight:600;margin-top:6px;font-size:15px;">${esc(ex.question)}</div>
+        ${renderOptionsGrid(ex, idx, exSt)}
+      `;
+    } else if (ex.type === "order") {
+      const correctTokens = ex.correctOrder || [];
+      const shuffled = seededShuffle(correctTokens, `${scopeId}-order-${idx}`);
+      const placed = exSt.orderPlaced[idx] || [];
+      bodyHtml = `
+        <div style="font-size:13px;color:var(--text-muted);margin-top:4px;">คลิกคำด้านล่างเพื่อเรียงลำดับประโยค (คลิกคำในกรอบเพื่อนำออก)</div>
+        <div class="order-tray" aria-label="ประโยคที่เรียงแล้ว">
+          ${
+            placed.length === 0
+              ? `<span style="color:var(--text-faint);font-size:13px;">แตะคำด้านล่างเพื่อเริ่มเรียงประโยค...</span>`
+              : placed.map((sIdx, pos) => `<button class="order-chip placed" data-order-remove="${idx}:${pos}" ${isChecked ? "disabled" : ""} type="button">${esc(shuffled[sIdx].item)}</button>`).join("")
+          }
+        </div>
+        <div class="order-pool">
+          ${shuffled
+            .map((entry, sIdx) => {
+              const used = placed.includes(sIdx);
+              return `<button class="order-chip" data-order-add="${idx}:${sIdx}" ${used || isChecked ? "disabled style='opacity:0.35;cursor:default;'" : ""} type="button">${esc(entry.item)}</button>`;
+            })
+            .join("")}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${
+            !isChecked
+              ? `<button class="btn btn-primary btn-sm" data-order-check="${idx}" ${placed.length < correctTokens.length ? "disabled style='opacity:0.5;'" : ""} type="button">✓ ตรวจคำตอบ</button>
+                 <button class="btn btn-sm" data-order-clear="${idx}" type="button">ล้างที่เรียง</button>`
+              : `<button class="btn btn-sm" data-speak="${esc(correctTokens.join(""))}" type="button">🔊 ฟังประโยคเฉลย</button>`
+          }
+        </div>
+      `;
+    }
+
+    let feedbackHtml = "";
+    if (isChecked) {
+      const letters = ["A", "B", "C", "D"];
+      feedbackHtml = ex.type === "order"
+        ? `<div class="feedback-box ${isOk ? "ok" : "err"}">
+            <strong>${isOk ? "✓ ถูกต้อง!" : "✗ ยังไม่ตรงลำดับ"}</strong><br/>
+            เฉลย: <strong>${esc((ex.correctOrder || []).join(" "))}</strong><br/>
+            ${ex.pinyin ? `<span>${renderPinyin(ex.pinyin)}</span> — ` : ""}${ex.th ? `<span>${esc(ex.th)}</span><br/>` : ""}
+            <span style="color:var(--text-muted);">${esc(ex.explainTh || "")}</span>
+          </div>`
+        : `<div class="feedback-box ${isOk ? "ok" : "err"}">
+            <strong>${isOk ? "✓ ถูกต้อง!" : `✗ ยังไม่ถูก · คำตอบที่ถูกต้องคือข้อ ${letters[ex.answer]}`}</strong><br/>
+            <span>${esc(ex.explainTh || "")}</span>
+          </div>`;
+    }
+
+    return `
+      <div class="exercise-card ${statusClass}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="badge ${meta.cls}">${meta.tag}</span>
+            <span style="font-size:13px;font-weight:700;color:var(--text-muted);">ข้อที่ ${idx + 1}</span>
+            ${isExam && ex._sourceTitle ? `<span class="badge badge-neutral">จากบทที่ ${ex._sourceLesson}: ${esc(ex._sourceTitle)}</span>` : ""}
+          </div>
+          ${isChecked ? `<span class="badge ${isOk ? "badge-jade" : "badge-seal"}">${isOk ? "ได้ 1 คะแนน" : "0 คะแนน"}</span>` : ""}
+        </div>
+        <div style="font-size:13.5px;color:var(--text-muted);">${esc(ex.promptTh)}</div>
+        ${bodyHtml}
+        ${feedbackHtml}
+      </div>
+    `;
+  }
+
+  function renderOptionsGrid(ex, idx, exSt) {
+    const letters = ["A", "B", "C", "D"];
+    const picked = exSt.answers[idx];
+    const isChecked = exSt.checked[idx] !== undefined;
+    return `
+      <div class="option-list">
+        ${(ex.options || [])
+          .map((opt, oIdx) => {
+            let cls = "";
+            if (isChecked) {
+              if (oIdx === ex.answer) cls = "correct";
+              else if (oIdx === picked) cls = "wrong";
+            } else if (oIdx === picked) {
+              cls = "selected";
+            }
+            return `
+              <button class="option-btn ${cls}" data-choose-opt="${idx}:${oIdx}" ${isChecked ? "disabled" : ""} type="button">
+                <span class="option-key">${letters[oIdx] || oIdx + 1}</span>
+                <span>${esc(opt)}</span>
+              </button>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // MODE 2: Global Vocabulary Bank (词表)
+  // ========================================================================
+  function renderVocabBankView(root) {
+    const lvLessons = state.byLevel[state.level] || [];
+    const levelInfo = LEVELS.find((l) => l.level === state.level);
+    const allWords = [];
+    lvLessons.forEach((l) => {
+      (l.vocab || []).forEach((v) => {
+        allWords.push({ ...v, lessonId: l.id, lessonNum: l.lesson, lessonTitle: l.title, book: l.book });
+      });
+    });
+
+    const q = state.vocabBankQuery.trim().toLowerCase();
+    const filtered = allWords.filter((w) => {
+      const known = !!state.progress.knownWords[wordKey(w.lessonId, w.zh)];
+      if (state.vocabBankFilter === "known" && !known) return false;
+      if (state.vocabBankFilter === "unknown" && known) return false;
+      if (!q) return true;
+      return w.zh.toLowerCase().includes(q) || w.pinyin.toLowerCase().includes(q) || w.th.toLowerCase().includes(q);
+    });
+    const knownTotal = allWords.filter((w) => state.progress.knownWords[wordKey(w.lessonId, w.zh)]).length;
+
+    root.innerHTML = `
+      <div class="fullpage-container">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 style="margin:0;font-size:20px;">คลังคำศัพท์ ${levelInfo.name} (词语总表)</h2>
+              <p style="margin:4px 0 0;font-size:13px;color:var(--text-muted);">รวมคำศัพท์ประจำบททั้งหมด ${allWords.length} คำในระดับ ${levelInfo.name} · จำได้แล้ว ${knownTotal} คำ</p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <input id="vb-search" class="search-input" style="width:230px;" type="search" placeholder="ค้นหาคำจีน พินอิน หรือไทย..." value="${esc(state.vocabBankQuery)}" />
+              <button class="btn btn-sm ${state.vocabBankFilter === "all" ? "btn-primary" : ""}" data-vb-filter="all" type="button">ทั้งหมด (${allWords.length})</button>
+              <button class="btn btn-sm ${state.vocabBankFilter === "unknown" ? "btn-primary" : ""}" data-vb-filter="unknown" type="button">ยังไม่จำ (${allWords.length - knownTotal})</button>
+              <button class="btn btn-sm ${state.vocabBankFilter === "known" ? "btn-jade" : ""}" data-vb-filter="known" type="button">จำได้แล้ว (${knownTotal})</button>
+            </div>
+          </div>
+          <div class="vocab-table-wrap">
+            <table class="vocab-table">
+              <thead>
+                <tr>
+                  <th>คำศัพท์</th><th>พินอิน</th><th>ชนิดคำ</th><th>ความหมาย & ตัวอย่าง</th><th>บทที่</th><th style="text-align:right;">ฟัง / สถานะ</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  filtered.length === 0
+                    ? `<tr><td colspan="6" style="text-align:center;padding:28px;color:var(--text-muted);">ไม่พบคำศัพท์ที่ตรงเงื่อนไข</td></tr>`
+                    : filtered
+                        .map((w) => {
+                          const known = !!state.progress.knownWords[wordKey(w.lessonId, w.zh)];
+                          return `
+                            <tr>
+                              <td class="vocab-word-zh">${esc(w.zh)}</td>
+                              <td style="font-weight:600;white-space:nowrap;">${renderPinyin(w.pinyin)}</td>
+                              <td><span class="badge badge-neutral">${esc(w.pos)}</span></td>
+                              <td><div style="font-weight:600;">${esc(w.th)}</div><div class="vocab-ex">${esc(w.ex)}</div></td>
+                              <td><button class="btn btn-sm" data-jump-lesson="${esc(w.lessonId)}" type="button">第${w.lessonNum}课</button></td>
+                              <td style="text-align:right;white-space:nowrap;">
+                                <button class="icon-btn btn-sm" data-speak="${esc(w.zh)}" type="button">🔊</button>
+                                <button class="btn btn-sm ${known ? "btn-jade" : ""}" data-vb-known="${esc(w.lessonId)}::${esc(w.zh)}" type="button" style="margin-left:4px;">${known ? "✓ จำได้" : "จำได้"}</button>
+                              </td>
+                            </tr>
+                          `;
+                        })
+                        .join("")
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // MODE 3: HSK Level Mock Exam
+  // ========================================================================
+  function startNewMockExam() {
+    const lvLessons = state.byLevel[state.level] || [];
+    const pool = [];
+    lvLessons.forEach((l) => (l.exercises || []).forEach((ex) => pool.push({ ...ex, _sourceLesson: l.lesson, _sourceTitle: l.title })));
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
+    }
+    const chosen = [];
+    ["listening", "choice", "order", "reading"].forEach((t) => {
+      chosen.push(...pool.filter((q) => q.type === t).slice(0, t === "choice" || t === "reading" ? 3 : 2));
+    });
+    state.exam = {
+      level: state.level,
+      id: `exam-${state.level}-${Date.now()}`,
+      questions: chosen.slice(0, 10),
+      exState: { answers: {}, orderPlaced: {}, checked: {}, scriptOpen: {} },
+      saved: false
+    };
+  }
+
+  function renderMockExamView(root) {
+    const levelInfo = LEVELS.find((l) => l.level === state.level);
+    if (!state.exam || state.exam.level !== state.level) startNewMockExam();
+    const exam = state.exam;
+    const qs = exam.questions;
+    let answered = 0, correct = 0;
+    qs.forEach((_, i) => {
+      if (exam.exState.checked[i] !== undefined) { answered++; if (exam.exState.checked[i] === true) correct++; }
+    });
+    if (answered === qs.length && qs.length > 0 && !exam.saved) {
+      exam.saved = true;
+      state.progress.examHistory.unshift({ level: exam.level, score: correct, total: qs.length, date: new Date().toLocaleDateString("th-TH") });
+      state.progress.examHistory = state.progress.examHistory.slice(0, 10);
+      saveProgress();
+    }
+    const pct = qs.length ? Math.round((correct / qs.length) * 100) : 0;
+
+    root.innerHTML = `
+      <div class="fullpage-container">
+        <div class="card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <span class="badge badge-seal">模拟试卷 · ข้อสอบจำลอง</span>
+              <h2 style="margin:6px 0 4px;font-size:21px;">แบบทดสอบรวมระดับ ${levelInfo.name} (สุ่ม 10 ข้อคละบท)</h2>
+              <p style="margin:0;font-size:13.5px;color:var(--text-muted);">ครอบคลุมทั้งการฟัง (听力) คำศัพท์-แกรมมาร์ (选词填空) เรียงประโยค (连词成句) และการอ่าน/จับผิดประโยค (阅读·病句)</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div style="text-align:right;">
+                <div style="font-size:20px;font-weight:700;color:var(--accent-jade);">${correct} / ${qs.length} (${pct}%)</div>
+                <div style="font-size:12px;color:var(--text-muted);">ตอบแล้ว ${answered}/${qs.length} ข้อ</div>
+              </div>
+              <button class="btn btn-primary" id="new-exam-btn" type="button">↻ สุ่มชุดข้อสอบใหม่</button>
+            </div>
+          </div>
+          ${answered === qs.length && qs.length > 0 ? `<div class="feedback-box ${pct >= 60 ? "ok" : "err"}" style="margin-top:14px;"><strong>${pct >= 60 ? "🎉 ผ่านเกณฑ์มาตรฐาน HSK (≥ 60%)!" : "💪 ลองทบทวนบทเรียนเพิ่มเติมแล้วสอบใหม่อีกครั้ง"}</strong> — คุณทำได้ ${correct} เต็ม ${qs.length} ข้อ (${pct}%)</div>` : ""}
+        </div>
+        ${qs.map((q, idx) => renderSingleExerciseCard(q, idx, exam.id, exam.exState, true)).join("")}
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // MODE 4: Top 600 Chinese Characters (80% Everyday Conversation · 高频600字)
+  // ========================================================================
+  function getCore600SetItems(setNum) {
+    if (!setNum || setNum === 0) return state.core600;
+    const start = (setNum - 1) * 50;
+    return state.core600.slice(start, start + 50);
+  }
+
+  function getCore600CoverageStats() {
+    let masteredCount = 0;
+    let unlockedPct = 0;
+    state.core600.forEach((item) => {
+      if (state.progress.masteredCore600[item.char]) {
+        masteredCount++;
+        unlockedPct += item.weight;
+      }
+    });
+    return {
+      masteredCount,
+      total: state.core600.length,
+      unlockedPct: Math.min(80.5, unlockedPct)
+    };
+  }
+
+  function startCore600Quiz() {
+    const pool = getCore600SetItems(state.core600Set);
+    const fullPool = state.core600.length >= 10 ? state.core600 : pool;
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = shuffled[i]; shuffled[i] = shuffled[j]; shuffled[j] = tmp;
+    }
+    const picked = shuffled.slice(0, Math.min(10, shuffled.length));
+    const questions = picked.map((target) => {
+      const distractors = [];
+      const used = new Set([target.char]);
+      let guard = 0;
+      while (distractors.length < 3 && guard < 200) {
+        guard++;
+        const cand = fullPool[Math.floor(Math.random() * fullPool.length)];
+        if (cand && !used.has(cand.char) && cand.en !== target.en) {
+          used.add(cand.char);
+          distractors.push(cand);
+        }
+      }
+      const opts = [target, ...distractors];
+      for (let i = opts.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = opts[i]; opts[i] = opts[j]; opts[j] = tmp;
+      }
+      return {
+        target,
+        options: opts,
+        answerIdx: opts.findIndex((o) => o.char === target.char)
+      };
+    });
+    state.core600Quiz = {
+      set: state.core600Set,
+      mode: state.core600QuizMode,
+      questions,
+      answers: {},
+      checked: {}
+    };
+  }
+
+  function renderCore600View(root) {
+    const stats = getCore600CoverageStats();
+    const covStr = stats.unlockedPct.toFixed(1);
+    const barPct = Math.min(100, Math.round((stats.unlockedPct / 80.5) * 100));
+    const setItems = getCore600SetItems(state.core600Set);
+
+    // Cumulative coverage benchmark per 50-char milestone
+    const milestoneCov = [34, 47, 55, 61, 66, 69, 72, 74.5, 76.5, 78, 79.2, 80.5];
+
+    const heroHtml = `
+      <div class="card">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+          <div style="max-width:680px;">
+            <div class="tag-row" style="margin-bottom:6px;">
+              <span class="badge badge-seal">高频 600 字 · 80% Conversation Core</span>
+              <span class="badge badge-ink">12 Milestone Sets × 50 Chars</span>
+            </div>
+            <h2 style="margin:0;font-size:22px;">Top 600 Chinese Characters for 80% of Everyday Conversation</h2>
+            <p style="margin:4px 0 0;font-size:13.5px;color:var(--text-muted);">
+              เรียน 600 ตัวอักษรจีนที่ใช้บ่อยที่สุดในบทสนทนาจริง เรียงตามความถี่จากอันดับ #1 ถึง #600 (แค่ 50 ตัวแรกก็ครอบคลุม ~34% ของภาษาพูดแล้ว!)
+            </p>
+          </div>
+          <div style="text-align:right;min-width:190px;">
+            <div style="font-size:26px;font-weight:700;color:var(--accent-jade);line-height:1.1;">${covStr}% <span style="font-size:13px;font-weight:600;color:var(--text-muted);">/ 80.5%</span></div>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">Conversation unlocked · Mastered <strong>${stats.masteredCount}/${stats.total}</strong></div>
+          </div>
+        </div>
+        <div class="coverage-bar-track" aria-label="Conversation coverage progress">
+          <div class="coverage-bar-fill" style="width:${barPct}%"></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-faint);">
+          <span>0%</span>
+          <span>Top 50 (~34%)</span>
+          <span>Top 150 (~55%)</span>
+          <span>Top 300 (~69%)</span>
+          <span>Top 600 (~80.5%)</span>
+        </div>
+      </div>
+    `;
+
+    // 12 Milestone Set selector pills
+    const milestoneHtml = `
+      <div class="milestone-strip" aria-label="Select 50-character milestone set">
+        <button class="milestone-pill ${state.core600Set === 0 ? "active" : ""}" data-c600-set="0" type="button">
+          All 600 <span style="opacity:0.8;">(${stats.masteredCount}/600)</span>
+        </button>
+        ${Array.from({ length: 12 }, (_, idx) => {
+          const s = idx + 1;
+          const items = getCore600SetItems(s);
+          const done = items.filter((it) => state.progress.masteredCore600[it.char]).length;
+          const allDone = done === items.length && items.length > 0;
+          return `
+            <button class="milestone-pill ${state.core600Set === s ? "active" : ""} ${allDone ? "all-done" : ""}" data-c600-set="${s}" type="button" title="Cumulative coverage ~${milestoneCov[idx]}%">
+              Set ${s} (#${(s - 1) * 50 + 1}–${s * 50}) <span style="opacity:0.8;">${done}/50</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `;
+
+    // 4 Study Mode Tabs
+    const modeTabsHtml = `
+      <nav class="lesson-tabs" aria-label="Core 600 study modes">
+        <button class="tab-btn ${state.core600View === "grid" ? "active" : ""}" data-c600-view="grid" type="button">📚 Character Grid <span class="tab-count">${setItems.length}</span></button>
+        <button class="tab-btn ${state.core600View === "flashcard" ? "active" : ""}" data-c600-view="flashcard" type="button">🃏 Flashcards</button>
+        <button class="tab-btn ${state.core600View === "quiz" ? "active" : ""}" data-c600-view="quiz" type="button">🎯 10-Question Quiz</button>
+        <button class="tab-btn ${state.core600View === "write" ? "active" : ""}" data-c600-view="write" type="button">✍️ Write Practice (田字格)</button>
+      </nav>
+    `;
+
+    let bodyHtml = "";
+    if (state.core600View === "grid") bodyHtml = renderCore600Grid(setItems);
+    else if (state.core600View === "flashcard") bodyHtml = renderCore600Flashcards(setItems);
+    else if (state.core600View === "quiz") bodyHtml = renderCore600Quiz();
+    else bodyHtml = renderCore600Write(setItems);
+
+    root.innerHTML = `
+      <div class="fullpage-container">
+        ${heroHtml}
+        ${milestoneHtml}
+        ${modeTabsHtml}
+        ${bodyHtml}
+      </div>
+    `;
+
+    if (state.core600View === "write") {
+      initTianzigeBoard();
+    }
+  }
+
+  function renderCore600Grid(setItems) {
+    const qRaw = state.core600Query.trim();
+    const qPlain = stripTones(qRaw);
+    const filtered = setItems.filter((it) => {
+      const m = !!state.progress.masteredCore600[it.char];
+      if (state.core600Filter === "mastered" && !m) return false;
+      if (state.core600Filter === "learning" && m) return false;
+      if (state.core600Hsk > 0 && it.hsk !== state.core600Hsk) return false;
+      if (!qRaw) return true;
+      return (
+        it.char.includes(qRaw) ||
+        it.pinyinPlain.includes(qPlain) ||
+        it.en.toLowerCase().includes(qPlain) ||
+        it.th.toLowerCase().includes(qRaw.toLowerCase()) ||
+        it.wordZh.includes(qRaw) ||
+        String(it.rank) === qRaw
+      );
+    });
+
+    const selected = state.core600.find((x) => x.rank === state.core600SelectedRank) || filtered[0] || setItems[0];
+    const isSelMastered = selected ? !!state.progress.masteredCore600[selected.char] : false;
+
+    const spotlightHtml = selected
+      ? `
+      <div class="core600-spotlight">
+        <div class="spotlight-glyph">${esc(selected.char)}</div>
+        <div style="min-width:0;">
+          <div class="tag-row" style="margin-bottom:4px;">
+            <span class="badge badge-seal">Rank #${selected.rank}</span>
+            <span class="badge badge-ink">HSK ${selected.hsk}</span>
+            <span class="badge badge-neutral">+${selected.weight.toFixed(2)}% coverage</span>
+          </div>
+          <div style="font-size:21px;font-weight:700;margin-top:2px;">${renderPinyin(selected.pinyin)}</div>
+          <div style="font-size:15px;font-weight:600;color:var(--text-main);margin-top:3px;">${esc(selected.en)} · <span style="color:var(--accent-jade);">${esc(selected.th)}</span></div>
+          <div style="margin-top:8px;display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 11px;border-radius:9px;background:var(--bg-subtle);font-size:13.5px;">
+            <span style="color:var(--text-muted);font-weight:600;">Common word:</span>
+            <strong style="font-size:16px;">${esc(selected.wordZh)}</strong>
+            <span>(${renderPinyin(selected.wordPinyin)})</span>
+            <span style="color:var(--text-muted);">— ${esc(selected.wordEn)}</span>
+            <button class="icon-btn btn-sm" data-speak="${esc(selected.wordZh)}" type="button" title="Listen to example word">🔊</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;min-width:165px;">
+          <button class="btn btn-sm" data-speak="${esc(selected.char)}" type="button">🔊 ฟังเสียง (Listen)</button>
+          <button class="btn btn-sm ${isSelMastered ? "btn-jade" : "btn-primary"}" data-c600-master="${esc(selected.char)}" type="button">
+            ${isSelMastered ? "✓ Mastered (จำได้แล้ว)" : "○ Mark as Mastered"}
+          </button>
+          <button class="btn btn-sm" data-c600-write-char="${esc(selected.char)}" type="button">✍️ Practice Writing (田字格)</button>
+        </div>
+      </div>
+    `
+      : "";
+
+    const filterBarHtml = `
+      <div class="card" style="padding:12px 16px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <input id="c600-search" class="search-input" style="width:230px;" type="search" placeholder="Search Hanzi, pinyin (e.g. hao), EN/TH..." value="${esc(state.core600Query)}" />
+            <button class="btn btn-sm ${state.core600Filter === "all" ? "btn-primary" : ""}" data-c600-filter="all" type="button">All (${setItems.length})</button>
+            <button class="btn btn-sm ${state.core600Filter === "learning" ? "btn-primary" : ""}" data-c600-filter="learning" type="button">To Learn</button>
+            <button class="btn btn-sm ${state.core600Filter === "mastered" ? "btn-jade" : ""}" data-c600-filter="mastered" type="button">Mastered ✓</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button class="pill-toggle ${state.core600AutoSpeak ? "on" : ""}" data-c600-autospeak="1" type="button">🔊 Auto-speak on click</button>
+            <select id="c600-hsk-select" class="search-input" style="width:auto;padding:5px 9px;" aria-label="Filter by HSK level">
+              <option value="0" ${state.core600Hsk === 0 ? "selected" : ""}>All HSK Levels</option>
+              <option value="1" ${state.core600Hsk === 1 ? "selected" : ""}>HSK 1</option>
+              <option value="2" ${state.core600Hsk === 2 ? "selected" : ""}>HSK 2</option>
+              <option value="3" ${state.core600Hsk === 3 ? "selected" : ""}>HSK 3</option>
+              <option value="4" ${state.core600Hsk === 4 ? "selected" : ""}>HSK 4</option>
+              <option value="5" ${state.core600Hsk === 5 ? "selected" : ""}>HSK 5</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const gridHtml = filtered.length === 0
+      ? `<div class="card" style="text-align:center;padding:30px;color:var(--text-muted);">No matching characters in this set — try clearing your filter or selecting "All 600".</div>`
+      : `
+      <div class="core600-grid">
+        ${filtered
+          .map((it) => {
+            const isSel = selected && it.rank === selected.rank;
+            const isM = !!state.progress.masteredCore600[it.char];
+            return `
+              <button class="hanzi-tile ${isSel ? "selected" : ""} ${isM ? "mastered" : ""}" data-c600-pick="${it.rank}" type="button">
+                <span class="hanzi-rank">#${it.rank}</span>
+                ${isM ? `<span class="hanzi-check">✓</span>` : ""}
+                <span class="hanzi-char">${esc(it.char)}</span>
+                <span class="hanzi-py">${renderPinyin(it.pinyin)}</span>
+                <span class="hanzi-en" title="${esc(it.en)} / ${esc(it.th)}">${esc(it.en.split(",")[0])}</span>
+              </button>
+            `;
+          })
+          .join("")}
+      </div>
+    `;
+
+    return spotlightHtml + filterBarHtml + gridHtml;
+  }
+
+  function renderCore600Flashcards(setItems) {
+    let deck = [...setItems];
+    if (state.core600FcOnlyUnknown) {
+      deck = deck.filter((it) => !state.progress.masteredCore600[it.char]);
+    }
+    if (state.core600FcOrder && state.core600FcOrder.set === state.core600Set && !state.core600FcOnlyUnknown) {
+      deck = state.core600FcOrder.ranks.map((r) => state.core600[r - 1]).filter(Boolean);
+    }
+
+    if (!deck.length) {
+      return `
+        <div class="card" style="text-align:center;padding:38px;">
+          <div style="font-size:32px;margin-bottom:8px;">🎉</div>
+          <h3>You mastered every character in this set!</h3>
+          <button class="btn btn-primary" data-c600-fc-filter="all" type="button" style="margin-top:10px;">Review All Characters in Set</button>
+        </div>
+      `;
+    }
+
+    const idx = Math.max(0, Math.min(state.core600FcIdx, deck.length - 1));
+    const card = deck[idx];
+    const isM = !!state.progress.masteredCore600[card.char];
+
+    return `
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+          <span class="badge badge-neutral">Card ${idx + 1} / ${deck.length} · Rank #${card.rank}</span>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button class="btn btn-sm ${state.core600FcOnlyUnknown ? "btn-primary" : ""}" data-c600-fc-filter="${state.core600FcOnlyUnknown ? "all" : "unknown"}" type="button">
+              ${state.core600FcOnlyUnknown ? "Unmastered Only ✓" : "Filter Unmastered Only"}
+            </button>
+            <button class="btn btn-sm" data-c600-fc-shuffle="1" type="button">🔀 Shuffle Deck</button>
+          </div>
+        </div>
+        <div class="flashcard-stage">
+          <div class="flashcard" data-c600-fc-flip="1">
+            <div class="tag-row">
+              <span class="badge badge-seal">Rank #${card.rank}</span>
+              <span class="badge badge-ink">HSK ${card.hsk}</span>
+            </div>
+            <div class="flashcard-zh" style="font-size:clamp(54px,8vw,74px);">${esc(card.char)}</div>
+            ${
+              state.core600FcFlipped
+                ? `
+                  <div class="flashcard-py">${renderPinyin(card.pinyin)}</div>
+                  <div class="flashcard-th">${esc(card.en)}</div>
+                  <div style="font-size:15px;color:var(--text-main);font-weight:600;">${esc(card.th)}</div>
+                  <div style="font-size:13.5px;color:var(--text-muted);margin-top:6px;">
+                    Example: <strong>${esc(card.wordZh)}</strong> (${renderPinyin(card.wordPinyin)}) — ${esc(card.wordEn)}
+                  </div>
+                `
+                : `<div style="font-size:13px;color:var(--text-muted);margin-top:8px;">Tap card to flip · แตะการ์ดเพื่อดูพินอินและความหมาย</div>`
+            }
+          </div>
+          <div class="flashcard-controls">
+            <button class="btn" data-c600-fc-nav="-1" type="button">← Prev</button>
+            <button class="btn" data-speak="${esc(card.char)}" type="button">🔊 Listen</button>
+            <button class="btn ${isM ? "btn-jade" : ""}" data-c600-fc-master="${esc(card.char)}" type="button">
+              ${isM ? "✓ Mastered" : "✓ Got It! (Mastered)"}
+            </button>
+            <button class="btn btn-primary" data-c600-fc-nav="1" type="button">Next →</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderCore600Quiz() {
+    if (!state.core600Quiz || state.core600Quiz.set !== state.core600Set || state.core600Quiz.mode !== state.core600QuizMode) {
+      startCore600Quiz();
+    }
+    const qz = state.core600Quiz;
+    const qs = qz.questions;
+    let answered = 0, correct = 0;
+    qs.forEach((_, i) => {
+      if (qz.checked[i] !== undefined) { answered++; if (qz.checked[i] === true) correct++; }
+    });
+    const letters = ["A", "B", "C", "D"];
+
+    return `
+      <div class="card" style="padding:14px 18px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:13px;font-weight:700;margin-right:4px;">Quiz Mode:</span>
+            <button class="btn btn-sm ${state.core600QuizMode === "hanzi2meaning" ? "btn-primary" : ""}" data-c600-qmode="hanzi2meaning" type="button">Hanzi → Meaning</button>
+            <button class="btn btn-sm ${state.core600QuizMode === "meaning2hanzi" ? "btn-primary" : ""}" data-c600-qmode="meaning2hanzi" type="button">Meaning → Hanzi</button>
+            <button class="btn btn-sm ${state.core600QuizMode === "listen2hanzi" ? "btn-primary" : ""}" data-c600-qmode="listen2hanzi" type="button">🔊 Audio → Hanzi</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span style="font-size:13.5px;font-weight:700;color:var(--accent-jade);">Score: ${correct}/${qs.length}</span>
+            <button class="btn btn-sm btn-primary" data-c600-qnew="1" type="button">↻ New 10 Questions</button>
+          </div>
+        </div>
+      </div>
+      ${qs
+        .map((q, idx) => {
+          const isChecked = qz.checked[idx] !== undefined;
+          const isOk = qz.checked[idx] === true;
+          const picked = qz.answers[idx];
+          const t = q.target;
+
+          let promptHtml = "";
+          if (qz.mode === "hanzi2meaning") {
+            promptHtml = `
+              <div style="display:flex;align-items:center;gap:14px;margin:10px 0;">
+                <span style="font-family:var(--font-serif-zh);font-size:44px;font-weight:700;line-height:1;">${esc(t.char)}</span>
+                <button class="icon-btn btn-sm" data-speak="${esc(t.char)}" type="button">🔊 Listen</button>
+                <span class="badge badge-neutral">Rank #${t.rank}</span>
+              </div>
+            `;
+          } else if (qz.mode === "meaning2hanzi") {
+            promptHtml = `
+              <div class="passage-box" style="font-size:16px;font-weight:600;">
+                ${esc(t.en)} <span style="color:var(--accent-jade);margin-left:6px;">(${esc(t.th)})</span>
+              </div>
+            `;
+          } else {
+            promptHtml = `
+              <div style="display:flex;align-items:center;gap:8px;margin:10px 0;">
+                <button class="btn btn-primary btn-sm" data-speak="${esc(t.char)}" data-rate="0.9" type="button">🔊 Play Character Audio</button>
+                <button class="btn btn-sm" data-speak="${esc(t.wordZh)}" data-rate="0.85" type="button">🔊 Play Example Word</button>
+              </div>
+            `;
+          }
+
+          return `
+            <div class="exercise-card ${isChecked ? (isOk ? "is-correct" : "is-wrong") : ""}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-size:13px;font-weight:700;color:var(--text-muted);">Question ${idx + 1} / ${qs.length}</span>
+                ${isChecked ? `<span class="badge ${isOk ? "badge-jade" : "badge-seal"}">${isOk ? "✓ Correct" : "✗ Incorrect"}</span>` : ""}
+              </div>
+              ${promptHtml}
+              <div class="option-list">
+                ${q.options
+                  .map((opt, oIdx) => {
+                    let cls = "";
+                    if (isChecked) {
+                      if (oIdx === q.answerIdx) cls = "correct";
+                      else if (oIdx === picked) cls = "wrong";
+                    }
+                    const label =
+                      qz.mode === "hanzi2meaning"
+                        ? `${esc(opt.en)} · ${esc(opt.th)}`
+                        : `<span style="font-family:var(--font-serif-zh);font-size:24px;font-weight:700;">${esc(opt.char)}</span> ${isChecked ? `<span style="font-size:13px;color:var(--text-muted);margin-left:6px;">(${esc(opt.pinyin)})</span>` : ""}`;
+                    return `
+                      <button class="option-btn ${cls}" data-c600-qopt="${idx}:${oIdx}" ${isChecked ? "disabled" : ""} type="button" style="align-items:center;">
+                        <span class="option-key">${letters[oIdx]}</span>
+                        <span>${label}</span>
+                      </button>
+                    `;
+                  })
+                  .join("")}
+              </div>
+              ${
+                isChecked
+                  ? `<div class="feedback-box ${isOk ? "ok" : "err"}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                      <div>
+                        <strong>${esc(t.char)}</strong> (${renderPinyin(t.pinyin)}) — ${esc(t.en)} / ${esc(t.th)} · Word: <strong>${esc(t.wordZh)}</strong> (${esc(t.wordEn)})
+                      </div>
+                      <button class="btn btn-sm ${state.progress.masteredCore600[t.char] ? "btn-jade" : ""}" data-c600-master="${esc(t.char)}" type="button">
+                        ${state.progress.masteredCore600[t.char] ? "✓ Mastered" : "+ Mark Mastered"}
+                      </button>
+                    </div>`
+                  : ""
+              }
+            </div>
+          `;
+        })
+        .join("")}
+    `;
+  }
+
+  function renderCore600Write(setItems) {
+    const selected = state.core600.find((x) => x.rank === state.core600SelectedRank) || setItems[0];
+    if (!selected) return "";
+    state.selectedChar = selected.char;
+    const posInSet = setItems.findIndex((x) => x.rank === selected.rank);
+    const prevItem = posInSet > 0 ? setItems[posInSet - 1] : null;
+    const nextItem = posInSet >= 0 && posInSet < setItems.length - 1 ? setItems[posInSet + 1] : null;
+    const isM = !!state.progress.masteredCore600[selected.char];
+
+    return `
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title"><span class="badge badge-seal">写汉字</span> Tianzige Writing Practice · Rank #${selected.rank} 「${esc(selected.char)}」</h3>
+          <div style="display:flex;gap:6px;">
+            ${prevItem ? `<button class="btn btn-sm" data-c600-pick="${prevItem.rank}" type="button">← #${prevItem.rank} ${esc(prevItem.char)}</button>` : ""}
+            ${nextItem ? `<button class="btn btn-sm btn-primary" data-c600-pick="${nextItem.rank}" type="button">#${nextItem.rank} ${esc(nextItem.char)} →</button>` : ""}
+          </div>
+        </div>
+        <div class="tianzige-panel">
+          <div class="tianzige-wrap">
+            <canvas id="tianzige-canvas" class="tianzige-canvas" width="480" height="480"></canvas>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+              <button class="btn btn-sm" id="tz-undo" type="button">↩ Undo</button>
+              <button class="btn btn-sm" id="tz-clear" type="button">🗑 Clear</button>
+              <button class="btn btn-sm ${state.showWatermark ? "btn-primary" : ""}" id="tz-watermark" type="button">${state.showWatermark ? "👁 Hide Guide" : "👁 Show Guide"}</button>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:20px;font-weight:700;">${renderPinyin(selected.pinyin)} <span class="badge badge-ink">HSK ${selected.hsk}</span></div>
+            <div style="font-size:15px;font-weight:600;margin-top:4px;">${esc(selected.en)} · <span style="color:var(--accent-jade);">${esc(selected.th)}</span></div>
+            <div style="font-size:13.5px;color:var(--text-muted);margin:6px 0 12px;">
+              Common word: <strong>${esc(selected.wordZh)}</strong> (${renderPinyin(selected.wordPinyin)}) — ${esc(selected.wordEn)}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
+              <button class="btn btn-sm" data-speak="${esc(selected.char)}" type="button">🔊 Listen</button>
+              <button class="btn btn-sm ${isM ? "btn-jade" : "btn-primary"}" data-c600-master="${esc(selected.char)}" type="button">${isM ? "✓ Mastered" : "○ Mark Mastered"}</button>
+              <button class="btn btn-sm ${state.brushColor === "ink" ? "btn-primary" : ""}" data-brush="ink" type="button">🖋 Black Ink</button>
+              <button class="btn btn-sm ${state.brushColor === "red" ? "btn-primary" : ""}" data-brush="red" type="button">🖌 Cinnabar Red</button>
+            </div>
+            <div style="font-size:12.5px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">Quick-pick from this set:</div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;max-height:150px;overflow-y:auto;">
+              ${setItems
+                .slice(0, 50)
+                .map(
+                  (it) => `<button class="char-chip ${it.rank === selected.rank ? "active" : ""}" style="width:40px;height:40px;font-size:20px;" data-c600-pick="${it.rank}" type="button">${esc(it.char)}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ========================================================================
+  // Interactive Tianzige (田字格) Calligraphy Canvas
+  // ========================================================================
+  let tzStrokes = [];
+  let tzCurrentStroke = null;
+
+  function initTianzigeBoard() {
+    const canvas = document.getElementById("tianzige-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const size = canvas.width;
+
+    function getColors() {
+      const cs = getComputedStyle(document.documentElement);
+      return {
+        bg: cs.getPropertyValue("--bg-card").trim() || "#ffffff",
+        grid: cs.getPropertyValue("--border-strong").trim() || "#d3c8b7",
+        watermark: cs.getPropertyValue("--border-soft").trim() || "#e6dfd3",
+        ink: cs.getPropertyValue("--text-main").trim() || "#1f1c18",
+        red: cs.getPropertyValue("--accent-seal").trim() || "#b63a2e"
+      };
+    }
+
+    function drawBoard() {
+      const c = getColors();
+      ctx.clearRect(0, 0, size, size);
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(0, 0, size, size);
+
+      ctx.save();
+      ctx.strokeStyle = c.grid;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(size / 2, 0); ctx.lineTo(size / 2, size);
+      ctx.moveTo(0, size / 2); ctx.lineTo(size, size / 2);
+      ctx.stroke();
+
+      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(size, size);
+      ctx.moveTo(size, 0); ctx.lineTo(0, size);
+      ctx.stroke();
+      ctx.restore();
+
+      if (state.showWatermark && state.selectedChar) {
+        ctx.save();
+        ctx.fillStyle = c.watermark;
+        ctx.font = `600 330px "Noto Serif SC", "Kaiti SC", "STKaiti", "Songti SC", serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(state.selectedChar, size / 2, size / 2 + 12);
+        ctx.restore();
+      }
+
+      tzStrokes.forEach((stroke) => {
+        if (!stroke.pts.length) return;
+        ctx.save();
+        ctx.strokeStyle = stroke.color === "red" ? c.red : c.ink;
+        ctx.lineWidth = 14;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(stroke.pts[0].x, stroke.pts[0].y);
+        for (let i = 1; i < stroke.pts.length; i++) ctx.lineTo(stroke.pts[i].x, stroke.pts[i].y);
+        ctx.stroke();
+        ctx.restore();
+      });
+    }
+
+    function getPos(evt) {
+      const rect = canvas.getBoundingClientRect();
+      return { x: (evt.clientX - rect.left) * (canvas.width / rect.width), y: (evt.clientY - rect.top) * (canvas.height / rect.height) };
+    }
+    canvas.onpointerdown = (e) => { canvas.setPointerCapture(e.pointerId); tzCurrentStroke = { color: state.brushColor, pts: [getPos(e)] }; tzStrokes.push(tzCurrentStroke); drawBoard(); };
+    canvas.onpointermove = (e) => { if (!tzCurrentStroke) return; tzCurrentStroke.pts.push(getPos(e)); drawBoard(); };
+    canvas.onpointerup = () => { tzCurrentStroke = null; };
+    canvas.onpointercancel = () => { tzCurrentStroke = null; };
+
+    const undoBtn = document.getElementById("tz-undo");
+    const clearBtn = document.getElementById("tz-clear");
+    const wmBtn = document.getElementById("tz-watermark");
+    if (undoBtn) undoBtn.onclick = () => { tzStrokes.pop(); drawBoard(); };
+    if (clearBtn) clearBtn.onclick = () => { tzStrokes = []; drawBoard(); };
+    if (wmBtn) wmBtn.onclick = () => { state.showWatermark = !state.showWatermark; render(); };
+
+    drawBoard();
+  }
+
+  // Inline Vocabulary Popover
+  function showVocabPopover(wordZh, targetEl) {
+    const lesson = getActiveLesson();
+    const pop = document.getElementById("vocab-popover");
+    if (!lesson || !pop) return;
+    const entry = (lesson.vocab || []).find((v) => v.zh === wordZh);
+    if (!entry) return;
+    pop.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span style="font-family:var(--font-serif-zh);font-size:22px;font-weight:700;">${esc(entry.zh)}</span>
+        <button class="icon-btn btn-sm" data-speak="${esc(entry.zh)}" type="button">🔊</button>
+      </div>
+      <div style="font-size:14px;font-weight:600;margin:2px 0;">${renderPinyin(entry.pinyin)} <span class="badge badge-neutral">${esc(entry.pos)}</span></div>
+      <div style="font-size:14px;font-weight:600;color:var(--accent-jade);margin-top:4px;">${esc(entry.th)}</div>
+      <div style="font-size:12.5px;color:var(--text-muted);margin-top:6px;">${esc(entry.ex)}</div>
+    `;
+    const rect = targetEl.getBoundingClientRect();
+    pop.style.top = `${Math.min(window.innerHeight - 165, Math.max(12, rect.bottom + 8))}px`;
+    pop.style.left = `${Math.min(window.innerWidth - 312, Math.max(12, rect.left))}px`;
+    pop.classList.add("open");
+  }
+
+  function handleAnswerSave(lessonId, exSt, exList) {
+    let answered = 0, score = 0;
+    exList.forEach((_, i) => {
+      if (exSt.checked[i] !== undefined) { answered++; if (exSt.checked[i] === true) score++; }
+    });
+    if (answered === exList.length && exList.length > 0) {
+      state.progress.exerciseScores[lessonId] = { score, total: exList.length };
+      if (score >= Math.ceil(exList.length * 0.5)) state.progress.completedLessons[lessonId] = true;
+      saveProgress();
+    }
+  }
+
+  // Event Delegation
+  document.addEventListener("click", (e) => {
+    const pop = document.getElementById("vocab-popover");
+    const vocabHit = e.target.closest(".vocab-hit");
+    if (vocabHit) { e.stopPropagation(); showVocabPopover(vocabHit.dataset.vocabZh, vocabHit); return; }
+    if (pop && pop.classList.contains("open") && !e.target.closest("#vocab-popover")) pop.classList.remove("open");
+
+    const speakBtn = e.target.closest("[data-speak]");
+    if (speakBtn) {
+      const rate = speakBtn.dataset.rate ? parseFloat(speakBtn.dataset.rate) : state.audioSpeed;
+      const lineId = speakBtn.dataset.speakLine;
+      speakZh(speakBtn.dataset.speak, rate, lineId ? `[data-line-id="${lineId}"]` : null);
+    }
+
+    const warmupBtn = e.target.closest("[data-warmup-key]");
+    if (warmupBtn) { state.warmupRevealed[warmupBtn.dataset.warmupKey] = !state.warmupRevealed[warmupBtn.dataset.warmupKey]; render(); return; }
+    if (e.target.closest("[data-stop-audio]")) { stopSpeech(); return; }
+    const playBlockBtn = e.target.closest("[data-play-block]");
+    if (playBlockBtn) { playLineBlock(playBlockBtn.dataset.playBlock); return; }
+
+    const modeBtn = e.target.closest("[data-app-mode]");
+    if (modeBtn) { stopSpeech(); state.appMode = modeBtn.dataset.appMode; state.sidebarOpen = false; render(); return; }
+
+    const lvBtn = e.target.closest("[data-select-level]");
+    if (lvBtn) {
+      stopSpeech();
+      state.level = parseInt(lvBtn.dataset.selectLevel, 10);
+      if (state.appMode === "core600") state.appMode = "textbook";
+      state.volumeFilter = "all"; state.searchQuery = "";
+      const first = state.byLevel[state.level][0];
+      if (first) { state.activeLessonId = first.id; state.flashcardIndex = 0; state.flashcardFlipped = false; tzStrokes = []; }
+      render(); return;
+    }
+
+    // Core 600 Interactions
+    const cSet = e.target.closest("[data-c600-set]");
+    if (cSet) {
+      state.core600Set = parseInt(cSet.dataset.c600Set, 10);
+      state.core600FcIdx = 0; state.core600FcFlipped = false; state.core600FcOrder = null;
+      const firstItem = getCore600SetItems(state.core600Set)[0];
+      if (firstItem) { state.core600SelectedRank = firstItem.rank; tzStrokes = []; }
+      render(); return;
+    }
+    const cView = e.target.closest("[data-c600-view]");
+    if (cView) { state.core600View = cView.dataset.c600View; tzStrokes = []; render(); return; }
+    const cPick = e.target.closest("[data-c600-pick]");
+    if (cPick) {
+      state.core600SelectedRank = parseInt(cPick.dataset.c600Pick, 10);
+      tzStrokes = [];
+      const item = state.core600.find((x) => x.rank === state.core600SelectedRank);
+      if (item && state.core600AutoSpeak) speakZh(item.char, state.audioSpeed);
+      render(); return;
+    }
+    const cMaster = e.target.closest("[data-c600-master]");
+    if (cMaster) {
+      const ch = cMaster.dataset.c600Master;
+      state.progress.masteredCore600[ch] = !state.progress.masteredCore600[ch];
+      saveProgress(); render(); return;
+    }
+    const cWrite = e.target.closest("[data-c600-write-char]");
+    if (cWrite) {
+      const it = state.core600.find((x) => x.char === cWrite.dataset.c600WriteChar);
+      if (it) state.core600SelectedRank = it.rank;
+      state.core600View = "write"; tzStrokes = []; render(); return;
+    }
+    const cFilter = e.target.closest("[data-c600-filter]");
+    if (cFilter) { state.core600Filter = cFilter.dataset.c600Filter; render(); return; }
+    if (e.target.closest("[data-c600-autospeak]")) { state.core600AutoSpeak = !state.core600AutoSpeak; render(); return; }
+    if (e.target.closest("[data-c600-fc-flip]")) { state.core600FcFlipped = !state.core600FcFlipped; render(); return; }
+    const cFcNav = e.target.closest("[data-c600-fc-nav]");
+    if (cFcNav) {
+      const len = getCore600SetItems(state.core600Set).length || 1;
+      state.core600FcIdx = (state.core600FcIdx + parseInt(cFcNav.dataset.c600FcNav, 10) + len) % len;
+      state.core600FcFlipped = false; render(); return;
+    }
+    const cFcMaster = e.target.closest("[data-c600-fc-master]");
+    if (cFcMaster) {
+      const ch = cFcMaster.dataset.c600FcMaster;
+      state.progress.masteredCore600[ch] = !state.progress.masteredCore600[ch];
+      saveProgress();
+      if (state.progress.masteredCore600[ch]) {
+        state.core600FcIdx++;
+        state.core600FcFlipped = false;
+      }
+      render(); return;
+    }
+    const cFcFilter = e.target.closest("[data-c600-fc-filter]");
+    if (cFcFilter) { state.core600FcOnlyUnknown = cFcFilter.dataset.c600FcFilter === "unknown"; state.core600FcIdx = 0; state.core600FcFlipped = false; render(); return; }
+    if (e.target.closest("[data-c600-fc-shuffle]")) {
+      const ranks = getCore600SetItems(state.core600Set).map((it) => it.rank);
+      for (let i = ranks.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = ranks[i]; ranks[i] = ranks[j]; ranks[j] = t; }
+      state.core600FcOrder = { set: state.core600Set, ranks }; state.core600FcIdx = 0; state.core600FcFlipped = false; render(); return;
+    }
+    const cQMode = e.target.closest("[data-c600-qmode]");
+    if (cQMode) { state.core600QuizMode = cQMode.dataset.c600Qmode; startCore600Quiz(); render(); return; }
+    if (e.target.closest("[data-c600-qnew]")) { startCore600Quiz(); render(); return; }
+    const cQOpt = e.target.closest("[data-c600-qopt]");
+    if (cQOpt && state.core600Quiz) {
+      const [qIdx, oIdx] = cQOpt.dataset.c600Qopt.split(":").map(Number);
+      state.core600Quiz.answers[qIdx] = oIdx;
+      state.core600Quiz.checked[qIdx] = oIdx === state.core600Quiz.questions[qIdx].answerIdx;
+      render(); return;
+    }
+
+    const volBtn = e.target.closest("[data-vol]");
+    if (volBtn) { state.volumeFilter = volBtn.dataset.vol; render(); return; }
+
+    const lessonBtn = e.target.closest("[data-select-lesson]");
+    if (lessonBtn) {
+      stopSpeech();
+      state.activeLessonId = lessonBtn.dataset.selectLesson;
+      state.flashcardIndex = 0; state.flashcardFlipped = false; state.flashcardOrder = null; state.selectedChar = ""; tzStrokes = []; state.sidebarOpen = false;
+      render(); window.scrollTo({ top: 0, behavior: "smooth" }); return;
+    }
+
+    const jumpBtn = e.target.closest("[data-jump-lesson]");
+    if (jumpBtn) { state.activeLessonId = jumpBtn.dataset.jumpLesson; state.appMode = "textbook"; state.activeTab = "all"; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+
+    const tabBtn = e.target.closest("[data-tab]");
+    if (tabBtn) { stopSpeech(); state.activeTab = tabBtn.dataset.tab; render(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+
+    if (e.target.closest("#speak-title-btn")) { const l = getActiveLesson(); if (l) speakZh(l.title, state.audioSpeed); return; }
+    if (e.target.closest("#toggle-complete-btn")) { const l = getActiveLesson(); if (l) { state.progress.completedLessons[l.id] = !state.progress.completedLessons[l.id]; saveProgress(); render(); } return; }
+
+    const toggleBtn = e.target.closest("[data-toggle]");
+    if (toggleBtn) { const k = toggleBtn.dataset.toggle; if (k === "slowAudio") state.audioSpeed = state.audioSpeed < 0.85 ? 0.95 : 0.74; else state[k] = !state[k]; render(); return; }
+
+    const vvBtn = e.target.closest("[data-vocab-view]");
+    if (vvBtn) { state.vocabView = vvBtn.dataset.vocabView; state.flashcardIndex = 0; state.flashcardFlipped = false; render(); return; }
+
+    const knownBtn = e.target.closest("[data-toggle-known]");
+    if (knownBtn) { const l = getActiveLesson(); if (l) { const k = wordKey(l.id, knownBtn.dataset.toggleKnown); state.progress.knownWords[k] = !state.progress.knownWords[k]; saveProgress(); render(); } return; }
+
+    const vbKnown = e.target.closest("[data-vb-known]");
+    if (vbKnown) { const k = vbKnown.dataset.vbKnown; state.progress.knownWords[k] = !state.progress.knownWords[k]; saveProgress(); render(); return; }
+    const vbFilter = e.target.closest("[data-vb-filter]");
+    if (vbFilter) { state.vocabBankFilter = vbFilter.dataset.vbFilter; render(); return; }
+
+    if (e.target.closest("[data-fc-flip]")) { state.flashcardFlipped = !state.flashcardFlipped; render(); return; }
+    const fcNav = e.target.closest("[data-fc-nav]");
+    if (fcNav) { const t = (getActiveLesson().vocab || []).length || 1; state.flashcardIndex = (state.flashcardIndex + parseInt(fcNav.dataset.fcNav, 10) + t) % t; state.flashcardFlipped = false; render(); return; }
+    const fcFilter = e.target.closest("[data-fc-filter]");
+    if (fcFilter) { state.flashcardOnlyUnknown = fcFilter.dataset.fcFilter === "unknown"; state.flashcardIndex = 0; state.flashcardFlipped = false; render(); return; }
+    if (e.target.closest("[data-fc-shuffle]")) {
+      const l = getActiveLesson();
+      const indices = (l.vocab || []).map((_, i) => i);
+      for (let i = indices.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = indices[i]; indices[i] = indices[j]; indices[j] = t; }
+      state.flashcardOrder = { lessonId: l.id, indices }; state.flashcardIndex = 0; state.flashcardFlipped = false; render(); return;
+    }
+
+    const charBtn = e.target.closest("[data-pick-char]");
+    if (charBtn) { state.selectedChar = charBtn.dataset.pickChar; tzStrokes = []; render(); return; }
+    const brushBtn = e.target.closest("[data-brush]");
+    if (brushBtn) { state.brushColor = brushBtn.dataset.brush; render(); return; }
+
+    const isExam = state.appMode === "exam";
+    const activeLesson = getActiveLesson();
+    const exList = isExam ? (state.exam ? state.exam.questions : []) : (activeLesson ? activeLesson.exercises : []);
+    const exSt = isExam ? (state.exam ? state.exam.exState : null) : (activeLesson ? getLessonExState(activeLesson.id) : null);
+    const scopeId = isExam ? (state.exam ? state.exam.id : "exam") : (activeLesson ? activeLesson.id : "");
+
+    const optBtn = e.target.closest("[data-choose-opt]");
+    if (optBtn && exSt) {
+      const [qIdx, oIdx] = optBtn.dataset.chooseOpt.split(":").map(Number);
+      exSt.answers[qIdx] = oIdx;
+      exSt.checked[qIdx] = oIdx === exList[qIdx].answer;
+      if (!isExam && activeLesson) handleAnswerSave(activeLesson.id, exSt, exList);
+      render(); return;
+    }
+    const scriptBtn = e.target.closest("[data-toggle-script]");
+    if (scriptBtn && exSt) { const qIdx = Number(scriptBtn.dataset.toggleScript); exSt.scriptOpen[qIdx] = !exSt.scriptOpen[qIdx]; render(); return; }
+    const addOrd = e.target.closest("[data-order-add]");
+    if (addOrd && exSt) { const [qIdx, sIdx] = addOrd.dataset.orderAdd.split(":").map(Number); exSt.orderPlaced[qIdx] = exSt.orderPlaced[qIdx] || []; if (!exSt.orderPlaced[qIdx].includes(sIdx)) exSt.orderPlaced[qIdx].push(sIdx); render(); return; }
+    const remOrd = e.target.closest("[data-order-remove]");
+    if (remOrd && exSt) { const [qIdx, pos] = remOrd.dataset.orderRemove.split(":").map(Number); if (exSt.orderPlaced[qIdx]) exSt.orderPlaced[qIdx].splice(pos, 1); render(); return; }
+    const clearOrd = e.target.closest("[data-order-clear]");
+    if (clearOrd && exSt) { exSt.orderPlaced[Number(clearOrd.dataset.orderClear)] = []; render(); return; }
+    const checkOrd = e.target.closest("[data-order-check]");
+    if (checkOrd && exSt) {
+      const qIdx = Number(checkOrd.dataset.orderCheck);
+      const ex = exList[qIdx];
+      const shuffled = seededShuffle(ex.correctOrder || [], `${scopeId}-order-${qIdx}`);
+      const built = (exSt.orderPlaced[qIdx] || []).map((sIdx) => shuffled[sIdx].item).join("");
+      exSt.checked[qIdx] = built === (ex.correctOrder || []).join("");
+      if (!isExam && activeLesson) handleAnswerSave(activeLesson.id, exSt, exList);
+      render(); return;
+    }
+    if (e.target.closest("[data-reset-ex]") && activeLesson) { state.exerciseState[activeLesson.id] = { answers: {}, orderPlaced: {}, checked: {}, scriptOpen: {} }; render(); return; }
+    if (e.target.closest("#new-exam-btn")) { startNewMockExam(); render(); return; }
+    if (e.target.closest("#mobile-menu-btn") || e.target.closest("#sidebar-backdrop")) { state.sidebarOpen = !state.sidebarOpen; render(); return; }
+
+    if (e.target.closest("#theme-toggle")) {
+      const cur = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", cur);
+      const btn = document.getElementById("theme-toggle");
+      if (btn) btn.textContent = cur === "dark" ? "☀️ โหมดสว่าง" : "🌙 โหมดมืด";
+      if ((state.appMode === "textbook" && (state.activeTab === "all" || state.activeTab === "vocab")) || (state.appMode === "core600" && state.core600View === "write")) initTianzigeBoard();
+      return;
+    }
+  });
+
+  document.addEventListener("input", (e) => {
+    if (e.target.id === "chapter-search") {
+      state.searchQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const el = document.getElementById("chapter-search");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    } else if (e.target.id === "vb-search") {
+      state.vocabBankQuery = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const el = document.getElementById("vb-search");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    } else if (e.target.id === "c600-search") {
+      state.core600Query = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const el = document.getElementById("c600-search");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    }
+  });
+
+  document.addEventListener("change", (e) => {
+    if (e.target.id === "c600-hsk-select") {
+      state.core600Hsk = parseInt(e.target.value, 10) || 0;
+      render();
+    }
+  });
+
+  function init() {
+    state.lessons = collectAllLessons();
+    state.core600 = collectCore600();
+    state.byLevel = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+    state.lessons.forEach((l) => { if (state.byLevel[l.level]) state.byLevel[l.level].push(l); });
+    Object.keys(state.byLevel).forEach((k) => state.byLevel[k].sort((a, b) => a.lesson - b.lesson));
+    if (state.byLevel[1].length) state.activeLessonId = state.byLevel[1][0].id;
+    if ("speechSynthesis" in window && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices();
+    render();
+  }
+
+  window.addEventListener("DOMContentLoaded", init);
+})();
