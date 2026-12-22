@@ -28,10 +28,11 @@
       </div>
 
       <nav class="topbar-modes" aria-label="โหมดการเรียน">
-        <button class="mode-btn active" data-app-mode="textbook" type="button">หนังสือเรียน (146 บท)</button>
-        <button class="mode-btn" data-app-mode="core600" type="button">600 อักษรหลัก (80%)</button>
-        <button class="mode-btn" data-app-mode="vocab" type="button">คลังคำศัพท์ (词表)</button>
-        <button class="mode-btn" data-app-mode="exam" type="button">สอบจำลอง HSK</button>
+        <button class="mode-btn active" data-app-mode="textbook" type="button">หนังสือเรียน</button>
+        <button class="mode-btn" data-app-mode="core600" type="button">600 อักษร (80%)</button>
+        <button class="mode-btn" data-app-mode="radicals" type="button">รากศัพท์·形声</button>
+        <button class="mode-btn" data-app-mode="vocab" type="button">คลังคำศัพท์</button>
+        <button class="mode-btn" data-app-mode="exam" type="button">สอบจำลอง</button>
       </nav>
 
       <div class="topbar-actions">
@@ -69,6 +70,8 @@
   <script src="data/enrich_hsk6b.js"></script>
   <!-- Top 600 Spoken Chinese Characters (~80% Conversation Coverage) -->
   <script src="data/core600.js"></script>
+  <!-- Semantic Radicals (部首), Phonetic Families (形声字) & Pinyin IME Picker -->
+  <script src="data/components.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
