@@ -29,8 +29,9 @@
 
       <nav class="topbar-modes" aria-label="โหมดการเรียน">
         <button class="mode-btn active" data-app-mode="textbook" type="button">หนังสือเรียน</button>
-        <button class="mode-btn" data-app-mode="core600" type="button">600 อักษร (80%)</button>
+        <button class="mode-btn" data-app-mode="core600" type="button">600 อักษร</button>
         <button class="mode-btn" data-app-mode="radicals" type="button">รากศัพท์·形声</button>
+        <button class="mode-btn" data-app-mode="notebook" type="button">สมุดจดศัพท์</button>
         <button class="mode-btn" data-app-mode="vocab" type="button">คลังคำศัพท์</button>
         <button class="mode-btn" data-app-mode="exam" type="button">สอบจำลอง</button>
       </nav>
@@ -51,6 +52,7 @@
   <div id="app-root"></div>
 
   <div id="vocab-popover" class="vocab-popover" role="dialog" aria-live="polite"></div>
+  <div id="app-toast" class="app-toast" role="status" aria-live="polite"></div>
 
   <!-- HSK 1-6 Official Textbook Data Modules (146 Lessons) -->
   <script src="data/hsk1.js"></script>

@@ -185,13 +185,13 @@ button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 265px;
+  max-width: 220px;
 }
 
 .topbar-modes {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   background: var(--bg-subtle);
   padding: 4px;
   border-radius: 10px;
@@ -203,7 +203,7 @@ button {
 .mode-btn {
   border: none;
   background: transparent;
-  padding: 6px 10px;
+  padding: 6px 9px;
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 600;
@@ -2070,6 +2070,232 @@ button {
     font-size: 20px;
   }
   .guide-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==========================================================================
+   Personal Vocab Notebook (สมุดจดคำศัพท์ · 我的生词本) & Toast
+   ========================================================================== */
+.nb-form-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.nb-form-card.is-editing {
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 3px var(--accent-ink-soft);
+}
+
+.nb-form-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.nb-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.nb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.nb-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.nb-input, .nb-textarea {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border-soft);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 14px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.nb-input:focus, .nb-textarea:focus {
+  outline: none;
+  border-color: var(--accent-seal);
+  background: var(--bg-card);
+}
+
+.nb-input-zh {
+  font-family: var(--font-serif-zh);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.nb-textarea {
+  resize: vertical;
+  min-height: 44px;
+  line-height: 1.5;
+}
+
+.nb-input-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.nb-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.nb-card {
+  background: var(--bg-card);
+  border: 1.5px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.nb-card:hover {
+  border-color: var(--border-strong);
+}
+
+.nb-card.is-mastered {
+  border-color: var(--accent-jade);
+  background: linear-gradient(180deg, var(--accent-jade-soft) 0%, var(--bg-card) 58px);
+}
+
+.nb-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.nb-word-zh {
+  font-family: var(--font-serif-zh);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text-main);
+}
+
+.nb-word-py {
+  font-size: 14.5px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.nb-meaning {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.45;
+}
+
+.nb-example-box {
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  font-size: 13.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nb-memo-box {
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--accent-ochre-soft);
+  border: 1px solid var(--border-soft);
+  font-size: 13px;
+  color: var(--text-main);
+  line-height: 1.5;
+}
+
+.nb-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.nb-empty {
+  text-align: center;
+  padding: 36px 20px;
+  background: var(--bg-card);
+  border: 1.5px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+/* Non-blocking Toast Notification */
+.app-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 20px;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 11px 15px;
+  border-radius: 12px;
+  background: var(--text-main);
+  color: var(--bg-card);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.app-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.app-toast-btn {
+  border: none;
+  background: var(--accent-seal);
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (max-width: 820px) {
+  .nb-form-grid,
+  .nb-form-grid-2,
+  .nb-cards-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
