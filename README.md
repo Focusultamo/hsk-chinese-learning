@@ -13,3 +13,5 @@
   - **30 Phonetic Families (`形声字` Swap Lab)** เริ่มจากตระกูล `青 (qīng)` → `请/清/晴/情/睛/精/蜻` ปลดล็อก 142 ตัวอักษรด้วยสมการ `[Semantic Radical] + [Phonetic Base] = Compound`
   - **Component-Pair Quiz & Simulated Pinyin IME Picker** (30 ประโยคจริง) ฝึกเลือกตัวอักษรจากแถบพินอิน `[1 请] [2 清] [3 晴] [4 情]` โดยใช้รากศัพท์บอกความหมาย
 - **รองรับ Safari / iOS / iPadOS / Desktop**: เปิด-ปิดพินอิน สีแยกวรรณยุกต์ คำแปลไทย เสียงอ่านภาษาจีน (Web Speech API) โหมดกลางวัน/กลางคืน และบันทึกความก้าวหน้าในเบราว์เซอร์อัตโนมัติ
+- **ซับจากคลิป (Douyin) & แอปเสริม iPadOS ([`ios-live-subtitles/`](ios-live-subtitles/README.md))**: แอป Native iPadOS (`HSKLiveSub`) ใช้ ReplayKit + On-Device Speech/Vision OCR + Hybrid Translation API แสดงซับ 3 บรรทัด (จีน + พินอินแยกสีวรรณยุกต์ + อังกฤษ) แบบ Picture-in-Picture ลอยทับ Douyin หรือ Split View และซิงก์ประโยค/คำศัพท์ที่บันทึกเข้ามาทบทวนในแท็บ **ซับจากคลิป (Douyin)** พร้อมจับคู่คำศัพท์ HSK 1–6 อัตโนมัติ
+
