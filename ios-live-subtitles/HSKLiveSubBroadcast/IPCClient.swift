@@ -3,9 +3,14 @@ import Network
 
 /// Lightweight local loopback TCP client (`127.0.0.1`) used inside the ReplayKit Broadcast Upload Extension
 /// to stream 16 kHz PCM audio and cropped subtitle JPEGs to the main app without exceeding the 50 MB RAM cap.
+/// Supports both App Group port discovery and direct fixed-port fallback (`127.0.0.1:48921`) for free Apple ID sideloading,
+/// plus receives live `CaptureSettings` updates pushed from the main app over the same TCP socket.
 final class IPCClient {
+    var onSettingsReceived: ((CaptureSettings) -> Void)?
+
     private let queue = DispatchQueue(label: "com.focusultamo.hsklivesub.ipc.client", qos: .userInitiated)
     private var connection: NWConnection?
+    private let decoder = IPCStreamDecoder()
     private var isReady = false
     private var isStopped = false
     private var inFlightCount = 0
@@ -28,6 +33,7 @@ final class IPCClient {
             self.isReady = false
             self.connection?.cancel()
             self.connection = nil
+            self.decoder.reset()
         }
     }
 
@@ -55,10 +61,7 @@ final class IPCClient {
         reconnectWorkItem?.cancel()
         reconnectWorkItem = nil
 
-        guard let port = readServerPort() else {
-            scheduleReconnectLocked()
-            return
-        }
+        let port = readServerPort() ?? NWEndpoint.Port(rawValue: AppGroupConfig.fallbackLoopbackPort)!
 
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
@@ -72,6 +75,7 @@ final class IPCClient {
             using: params
         )
         self.connection = conn
+        self.decoder.reset()
         self.isReady = false
         self.inFlightCount = 0
 
@@ -80,6 +84,7 @@ final class IPCClient {
             switch state {
             case .ready:
                 self.isReady = true
+                self.receiveLoopLocked(on: conn)
                 let status = BroadcastStatusPayload(isActive: true, message: "connected")
                 if let data = try? JSONEncoder().encode(status) {
                     let framed = IPCPacketCodec.encode(type: .statusJSON, payload: data)
@@ -95,10 +100,36 @@ final class IPCClient {
         conn.start(queue: queue)
     }
 
+    private func receiveLoopLocked(on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+
+            if let data, !data.isEmpty {
+                self.decoder.append(data) { [weak self] packetType, payload in
+                    guard let self else { return }
+                    if packetType == .settingsJSON,
+                       let updated = try? JSONDecoder().decode(CaptureSettings.self, from: payload) {
+                        self.onSettingsReceived?(updated)
+                    }
+                }
+            }
+
+            if isComplete || error != nil {
+                if self.connection === connection {
+                    self.handleDisconnectLocked()
+                }
+                return
+            }
+
+            self.receiveLoopLocked(on: connection)
+        }
+    }
+
     private func handleDisconnectLocked() {
         isReady = false
         connection?.cancel()
         connection = nil
+        decoder.reset()
         inFlightCount = 0
         if !isStopped {
             scheduleReconnectLocked()

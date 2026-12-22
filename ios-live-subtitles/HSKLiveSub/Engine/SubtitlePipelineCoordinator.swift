@@ -31,8 +31,16 @@ final class AppSettingsStore: ObservableObject {
         didSet { saveDefaults() }
     }
     @Published var captureSettings: CaptureSettings {
-        didSet { captureSettings.saveToAppGroup() }
+        didSet {
+            captureSettings.saveToAppGroup()
+            if let data = try? JSONEncoder().encode(captureSettings) {
+                defaults.set(data, forKey: "hsk_capture_settings")
+            }
+            onCaptureSettingsChanged?(captureSettings)
+        }
     }
+
+    var onCaptureSettingsChanged: ((CaptureSettings) -> Void)?
 
     private static let apiKeyKeychainID = "com.focusultamo.hsklivesub.translationApiKey"
     private let defaults = UserDefaults.standard
@@ -47,7 +55,12 @@ final class AppSettingsStore: ObservableObject {
         self.showPinyin = UserDefaults.standard.object(forKey: "hsk_show_pinyin") as? Bool ?? true
         self.showEnglish = UserDefaults.standard.object(forKey: "hsk_show_english") as? Bool ?? true
         self.toneColors = UserDefaults.standard.object(forKey: "hsk_tone_colors") as? Bool ?? true
-        self.captureSettings = CaptureSettings.loadFromAppGroup()
+        if let localData = UserDefaults.standard.data(forKey: "hsk_capture_settings"),
+           let decoded = try? JSONDecoder().decode(CaptureSettings.self, from: localData) {
+            self.captureSettings = decoded
+        } else {
+            self.captureSettings = CaptureSettings.loadFromAppGroup()
+        }
     }
 
     var translationConfig: TranslationConfig {
@@ -268,6 +281,10 @@ final class SubtitlePipelineCoordinator: ObservableObject {
         self.studyStore = studyStore
         self.supportsOnDeviceASR = speechRecognizer.supportsOnDevice
         wirePipeline()
+        ipcServer.pushSettings(settings.captureSettings)
+        settings.onCaptureSettingsChanged = { [weak ipcServer] updated in
+            ipcServer?.pushSettings(updated)
+        }
         ipcServer.start()
         settings.captureSettings.saveToAppGroup()
     }

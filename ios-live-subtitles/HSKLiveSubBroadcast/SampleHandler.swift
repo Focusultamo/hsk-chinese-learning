@@ -23,6 +23,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
     override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         reloadSettings()
         registerSettingsObserver()
+        ipcClient.onSettingsReceived = { [weak self] updated in
+            self?.applySettings(updated)
+        }
         writeBroadcastStatus(isActive: true, message: "Broadcast started")
         DarwinNotificationHelper.post(DarwinNotificationHelper.broadcastStarted)
         ipcClient.start()
@@ -144,7 +147,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func reloadSettings() {
-        let updated = CaptureSettings.loadFromAppGroup()
+        applySettings(CaptureSettings.loadFromAppGroup())
+    }
+
+    private func applySettings(_ updated: CaptureSettings) {
         settingsLock.lock()
         captureSettings = updated
         settingsLock.unlock()

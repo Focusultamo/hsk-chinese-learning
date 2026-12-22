@@ -14,6 +14,10 @@ enum AppGroupConfig {
         return "group.com.focusultamo.hsklivesub"
     }
 
+    /// Well-known localhost TCP port fallback used when sideloaded with a free Apple ID
+    /// (e.g. via Sideloadly on Windows) where App Group containers may not be provisioned.
+    static let fallbackLoopbackPort: UInt16 = 48921
+
     static var containerURL: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
     }

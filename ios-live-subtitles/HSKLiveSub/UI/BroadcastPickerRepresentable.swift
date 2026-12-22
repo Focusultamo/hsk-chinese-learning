@@ -25,7 +25,7 @@ final class BroadcastPickerContainerView: UIView {
         super.init(frame: frame)
 
         let mainBundleID = Bundle.main.bundleIdentifier ?? "com.focusultamo.hsklivesub"
-        picker.preferredExtension = "\(mainBundleID).Broadcast"
+        picker.preferredExtension = Self.discoverBroadcastExtensionBundleID() ?? "\(mainBundleID).Broadcast"
         picker.showsMicrophoneButton = false
         picker.translatesAutoresizingMaskIntoConstraints = false
 
@@ -75,5 +75,25 @@ final class BroadcastPickerContainerView: UIView {
             backgroundColor = UIColor(red: 0.714, green: 0.227, blue: 0.180, alpha: 1.0) // Cinnabar #b63a2e
             label.text = "▶ เริ่มฟังเสียง/หน้าจอ Douyin"
         }
+    }
+
+    /// Reads the embedded `.appex` bundle identifier directly from `PlugIns/` at runtime so
+    /// bundle ID rewrites by Sideloadly / AltStore / SideStore always resolve accurately.
+    private static func discoverBroadcastExtensionBundleID() -> String? {
+        guard let pluginsURL = Bundle.main.builtInPlugInsURL,
+              let contents = try? FileManager.default.contentsOfDirectory(
+                at: pluginsURL,
+                includingPropertiesForKeys: nil
+              ) else {
+            return nil
+        }
+        for url in contents where url.pathExtension == "appex" {
+            if let extBundle = Bundle(url: url),
+               let id = extBundle.bundleIdentifier,
+               !id.isEmpty {
+                return id
+            }
+        }
+        return nil
     }
 }

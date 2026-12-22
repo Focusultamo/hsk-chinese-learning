@@ -157,9 +157,11 @@ struct SettingsView: View {
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                     }
-                    LabeledContent("App Group Container") {
-                        Text(AppGroupConfig.containerURL != nil ? "พร้อมใช้งาน ✓" : "ยังไม่ผูก Capability ใน Xcode")
-                            .foregroundStyle(AppGroupConfig.containerURL != nil ? HSKTheme.jade : HSKTheme.seal)
+                    LabeledContent("ช่องทางเชื่อมต่อ Extension") {
+                        Text(AppGroupConfig.containerURL != nil
+                             ? "App Group + Loopback ✓"
+                             : "Loopback อัตโนมัติ (:\(AppGroupConfig.fallbackLoopbackPort)) ✓")
+                            .foregroundStyle(HSKTheme.jade)
                     }
                 }
             }

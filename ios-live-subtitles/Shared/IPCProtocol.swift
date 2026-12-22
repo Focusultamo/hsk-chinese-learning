@@ -12,6 +12,8 @@ enum IPCPacketType: UInt8 {
     case statusJSON = 3
     /// Keep-alive heartbeat packet (empty payload).
     case heartbeat = 4
+    /// JSON-encoded `CaptureSettings` pushed live from Main App to Broadcast Extension over TCP.
+    case settingsJSON = 5
 }
 
 struct BroadcastStatusPayload: Codable, Equatable {

@@ -2,7 +2,9 @@ import Foundation
 import Network
 
 /// Local loopback (`127.0.0.1`) TCP server hosted by the main iPadOS app.
-/// Receives downsampled audio and cropped subtitle frames from `HSKLiveSubBroadcast`.
+/// Binds to fixed port `48921` first (so sideloaded free-Apple-ID builds without App Groups connect seamlessly),
+/// falling back to an ephemeral port published via App Group if `48921` is unavailable.
+/// Also pushes `CaptureSettings` directly to the connected Broadcast Extension over TCP.
 final class IPCServer {
     var onAudioPCM16k: ((Data) -> Void)?
     var onVideoCroppedJPEG: ((Data) -> Void)?
@@ -14,11 +16,13 @@ final class IPCServer {
     private var activeConnection: NWConnection?
     private let decoder = IPCStreamDecoder()
     private var isStarted = false
+    private var latestSettings = CaptureSettings()
+    private(set) var boundPort: UInt16 = AppGroupConfig.fallbackLoopbackPort
 
     func start() {
         queue.async { [weak self] in
             guard let self, !self.isStarted else { return }
-            self.startListenerLocked()
+            self.startListenerLocked(preferFixedPort: true)
         }
     }
 
@@ -35,12 +39,24 @@ final class IPCServer {
         }
     }
 
-    private func startListenerLocked() {
+    /// Pushes updated capture settings immediately to the active Broadcast Extension over TCP.
+    func pushSettings(_ settings: CaptureSettings) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.latestSettings = settings
+            self.sendSettingsLocked(to: self.activeConnection)
+        }
+    }
+
+    private func startListenerLocked(preferFixedPort: Bool) {
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
+        let targetPort: NWEndpoint.Port = preferFixedPort
+            ? (NWEndpoint.Port(rawValue: AppGroupConfig.fallbackLoopbackPort) ?? .any)
+            : .any
         params.requiredLocalEndpoint = NWEndpoint.hostPort(
             host: NWEndpoint.Host.ipv4(.loopback),
-            port: .any
+            port: targetPort
         )
         if let tcpOptions = params.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
             tcpOptions.noDelay = true
@@ -56,13 +72,15 @@ final class IPCServer {
                 switch state {
                 case .ready:
                     if let port = listener.port?.rawValue {
+                        self.boundPort = port
                         self.publishPortToAppGroup(port)
                     }
                 case .failed:
                     self.isStarted = false
                     listener.cancel()
-                    self.queue.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                        self?.startListenerLocked()
+                    // If fixed port failed (e.g. address in use), retry with ephemeral port.
+                    self.queue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                        self?.startListenerLocked(preferFixedPort: false)
                     }
                 default:
                     break
@@ -76,6 +94,9 @@ final class IPCServer {
             listener.start(queue: queue)
         } catch {
             self.isStarted = false
+            if preferFixedPort {
+                startListenerLocked(preferFixedPort: false)
+            }
         }
     }
 
@@ -89,6 +110,7 @@ final class IPCServer {
             switch state {
             case .ready:
                 self.onConnectionStateChanged?(true)
+                self.sendSettingsLocked(to: connection)
                 self.receiveLoopLocked(on: connection)
             case .failed, .cancelled:
                 if self.activeConnection === connection {
@@ -102,6 +124,13 @@ final class IPCServer {
         }
 
         connection.start(queue: queue)
+    }
+
+    private func sendSettingsLocked(to connection: NWConnection?) {
+        guard let connection,
+              let data = try? JSONEncoder().encode(latestSettings) else { return }
+        let framed = IPCPacketCodec.encode(type: .settingsJSON, payload: data)
+        connection.send(content: framed, completion: .contentProcessed { _ in })
     }
 
     private func receiveLoopLocked(on connection: NWConnection) {
@@ -120,7 +149,7 @@ final class IPCServer {
                         if let status = try? JSONDecoder().decode(BroadcastStatusPayload.self, from: payload) {
                             self.onBroadcastStatus?(status)
                         }
-                    case .heartbeat:
+                    case .heartbeat, .settingsJSON:
                         break
                     }
                 }
