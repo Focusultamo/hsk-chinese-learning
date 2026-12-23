@@ -80,8 +80,6 @@ export async function ensureModeData(mode, level = state.level) {
     await ensureCore600();
   } else if (mode === "radicals") {
     await Promise.all([ensureComponents(), ensureCore600()]);
-  } else if (mode === "saved") {
-    await ensureVocabIndex();
   } else if (mode === "notebook") {
     // Notebook quiz uses Core 600 fallback distractors when <4 saved words; load lazily in background if needed
     if ((state.progress.myNotes || []).length < 4) ensureCore600().catch(() => {});

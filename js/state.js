@@ -9,8 +9,7 @@ function createDefaultProgress() {
     masteredCore600: {},
     masteredRadicals: {},
     masteredPhonetics: {},
-    myNotes: [],
-    savedClips: []
+    myNotes: []
   };
 }
 
@@ -27,8 +26,7 @@ function loadProgress() {
         masteredCore600: p.masteredCore600 || {},
         masteredRadicals: p.masteredRadicals || {},
         masteredPhonetics: p.masteredPhonetics || {},
-        myNotes: Array.isArray(p.myNotes) ? p.myNotes : [],
-        savedClips: Array.isArray(p.savedClips) ? p.savedClips : []
+        myNotes: Array.isArray(p.myNotes) ? p.myNotes : []
       };
     }
   } catch (_) {}
@@ -44,7 +42,7 @@ export const state = {
   loadError: "",
 
   // Navigation & global display toggles
-  appMode: "textbook", // "textbook" | "core600" | "radicals" | "notebook" | "vocab" | "saved" | "exam"
+  appMode: "textbook", // "textbook" | "core600" | "radicals" | "notebook" | "vocab" | "exam"
   level: 1,
   volumeFilter: "all",
   searchQuery: "",
@@ -72,16 +70,6 @@ export const state = {
   vocabBankQuery: "",
   vocabBankFilter: "all",
   exam: null,
-
-  // Saved clips (Douyin / iPadOS companion sync)
-  savedView: "list",
-  savedQuery: "",
-  savedFilter: "all",
-  savedFcIdx: 0,
-  savedFcFlipped: false,
-  savedShowAdd: false,
-  savedShowPaste: false,
-  savedBannerMsg: "",
 
   // Core 600 Hanzi
   core600Set: 1,

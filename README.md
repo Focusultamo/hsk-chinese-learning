@@ -14,10 +14,9 @@
   - **Component-Pair Quiz & Simulated Pinyin IME Picker** (30 ประโยคจริง) ฝึกเลือกตัวอักษรจากแถบพินอิน `[1 请] [2 清] [3 晴] [4 情]` โดยใช้รากศัพท์บอกความหมาย
 - **สมุดจดคำศัพท์ส่วนตัว (`我的生词本` · My Vocab Notebook)**: จดคำศัพท์ที่เรียนมาเอง พร้อมปุ่มดึงพินอิน/คำแปลอัตโนมัติ แปลงพินอินตัวเลขเป็นวรรณยุกต์ (`ni3 hao3` → `nǐ hǎo`) จัดหมวดด้วยแท็ก กด `📓` จดจากบทเรียนได้ในคลิกเดียว ทบทวนเป็นบัตรคำ & ข้อสอบจากคำที่จดเอง และสำรอง/นำเข้าไฟล์ JSON / CSV ได้
 - **รองรับ Safari / iOS / iPadOS / Desktop**: เปิด-ปิดพินอิน สีแยกวรรณยุกต์ คำแปลไทย เสียงอ่านภาษาจีน (Web Speech API) โหมดกลางวัน/กลางคืน และบันทึกความก้าวหน้าในเบราว์เซอร์อัตโนมัติ
-- **ซับจากคลิป (Douyin) & แอปเสริม iPadOS ([`ios-live-subtitles/`](ios-live-subtitles/README.md))**: แอป Native iPadOS (`HSKLiveSub`) ใช้ ReplayKit + On-Device Speech/Vision OCR + Hybrid Translation API แสดงซับ 3 บรรทัด (จีน + พินอินแยกสีวรรณยุกต์ + อังกฤษ) แบบ Picture-in-Picture ลอยทับ Douyin หรือ Split View และซิงก์ประโยค/คำศัพท์ที่บันทึกเข้ามาทบทวนในแท็บ **ซับจากคลิป (Douyin)** พร้อมจับคู่คำศัพท์ HSK 1–6 อัตโนมัติ
 
 ## โครงสร้างโปรเจกต์ (Modular & Lazy-Loaded)
 - `index.html` — หน้าหลักแบบ ES Module (`<script type="module" src="js/main.js">`) ไม่บล็อกการเรนเดอร์ด้วยสคริปต์ข้อมูลขนาดใหญ่
 - `css/` — แยกสไตล์เป็น 4 ไฟล์ (`base.css`, `layout.css`, `study.css`, `features.css`)
-- `js/` — โมดูลแกนกลาง (`config.js`, `state.js`, `utils.js`, `speech.js`, `data-loader.js`, `tianzige.js`, `main.js`), คอมโพเนนต์ใช้ร่วมกัน (`components/flashcards.js`, `exercises.js`, `popover.js`), และมุมมองแต่ละโหมด (`views/textbook.js`, `vocab-bank.js`, `exam.js`, `core600.js`, `radicals.js`, `notebook.js`, `saved-clips.js`)
+- `js/` — โมดูลแกนกลาง (`config.js`, `state.js`, `utils.js`, `speech.js`, `data-loader.js`, `tianzige.js`, `main.js`), คอมโพเนนต์ใช้ร่วมกัน (`components/flashcards.js`, `exercises.js`, `popover.js`), และมุมมองแต่ละโหมด (`views/textbook.js`, `vocab-bank.js`, `exam.js`, `core600.js`, `radicals.js`, `notebook.js`)
 - `data/` — ข้อมูล JSON แบบ Pre-normalized แยกโหลดตามต้องการ (`lessons/hsk1.json`–`hsk6.json`, `vocab-index.json`, `core600.json`, `components.json`) ทำให้เปิดหน้าแรกโหลดข้อมูลเริ่มต้นเพียง ~33 KB (gzip)

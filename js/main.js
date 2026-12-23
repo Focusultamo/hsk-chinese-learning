@@ -19,15 +19,8 @@ import {
   handleNotebookChange,
   handleNotebookSubmit
 } from "./views/notebook.js";
-import {
-  checkUrlImportHash,
-  renderSavedClipsView,
-  handleSavedClipsClick,
-  handleSavedClipsChange,
-  handleSavedClipsSubmit
-} from "./views/saved-clips.js";
 
-const NON_LEVEL_MODES = new Set(["core600", "radicals", "notebook", "saved"]);
+const NON_LEVEL_MODES = new Set(["core600", "radicals", "notebook"]);
 
 function updateHeaderProgress() {
   const badge = document.getElementById("overall-progress-badge");
@@ -94,7 +87,6 @@ function render() {
   else if (state.appMode === "radicals") renderRadicalsView(root);
   else if (state.appMode === "notebook") renderNotebookView(root);
   else if (state.appMode === "vocab") renderVocabBankView(root);
-  else if (state.appMode === "saved") renderSavedClipsView(root);
   else renderMockExamView(root);
 }
 
@@ -290,7 +282,6 @@ document.addEventListener("click", (e) => {
   else if (state.appMode === "core600") handleCore600Click(e, viewContext);
   else if (state.appMode === "radicals") handleRadicalsClick(e, viewContext);
   else if (state.appMode === "notebook") handleNotebookClick(e, viewContext);
-  else if (state.appMode === "saved") handleSavedClipsClick(e, viewContext);
 });
 
 // Unified search-input focus preservation + notebook form sync
@@ -299,8 +290,7 @@ const SEARCH_BINDINGS = {
   "vb-search": (v) => { state.vocabBankQuery = v; },
   "c600-search": (v) => { state.core600Query = v; },
   "rad-search": (v) => { state.radQuery = v; },
-  "nb-search": (v) => { state.nbQuery = v; },
-  "saved-search": (v) => { state.savedQuery = v; }
+  "nb-search": (v) => { state.nbQuery = v; }
 };
 
 document.addEventListener("input", (e) => {
@@ -314,17 +304,11 @@ document.addEventListener("input", (e) => {
 
 document.addEventListener("change", (e) => {
   if (handleCore600Change(e, viewContext)) return;
-  if (handleNotebookChange(e, viewContext)) return;
-  handleSavedClipsChange(e, viewContext);
+  handleNotebookChange(e, viewContext);
 });
 
 document.addEventListener("submit", (e) => {
-  if (handleNotebookSubmit(e, viewContext)) return;
-  handleSavedClipsSubmit(e, viewContext);
-});
-
-window.addEventListener("hashchange", () => {
-  if (checkUrlImportHash()) loadAndRender("saved", state.level);
+  handleNotebookSubmit(e, viewContext);
 });
 
 async function init() {
@@ -333,7 +317,6 @@ async function init() {
     if (savedTheme === "dark" || savedTheme === "light") applyTheme(savedTheme);
   } catch (_) {}
 
-  checkUrlImportHash();
   if ("speechSynthesis" in window && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices();
   await loadAndRender(state.appMode, state.level);
 }
