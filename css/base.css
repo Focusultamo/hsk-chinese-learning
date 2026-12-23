@@ -1,0 +1,359 @@
+/* Design Tokens, Themes, Base Reset & Shared UI Primitives */
+:root {
+  --bg-page: #faf7f2;
+  --bg-sidebar: #f3ede3;
+  --bg-card: #ffffff;
+  --bg-subtle: #f6f2ea;
+  --bg-elevated: #fdfbf7;
+
+  --text-main: #1f1c18;
+  --text-muted: #5e574e;
+  --text-faint: #8a8175;
+
+  --border-soft: #e6dfd3;
+  --border-strong: #d3c8b7;
+
+  --accent-seal: #b63a2e;       /* Cinnabar red (朱砂红) */
+  --accent-seal-hover: #982d22;
+  --accent-seal-soft: #f9ebe8;
+
+  --accent-jade: #1f6e5a;       /* Jade green (翠玉绿) */
+  --accent-jade-soft: #e7f4f0;
+
+  --accent-ink: #2c5282;        /* Indigo ink (靛青) */
+  --accent-ink-soft: #eaf1f9;
+
+  --accent-ochre: #b06f18;      /* Warm ochre (赭黄) */
+  --accent-ochre-soft: #faf1e2;
+
+  /* Pinyin 4-tone semantic colors (high contrast on light) */
+  --tone-1: #1d5fa7;
+  --tone-2: #1f7357;
+  --tone-3: #b06512;
+  --tone-4: #b63a2e;
+  --tone-5: #6b6359;
+
+  --shadow-sm: 0 1px 2px rgba(31, 28, 24, 0.05);
+  --shadow-md: 0 6px 20px rgba(31, 28, 24, 0.07);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  --font-serif-zh: "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans: "Noto Sans Thai", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-theme="dark"] {
+  --bg-page: #151412;
+  --bg-sidebar: #1c1a17;
+  --bg-card: #22201c;
+  --bg-subtle: #2a2722;
+  --bg-elevated: #272420;
+
+  --text-main: #f2ece3;
+  --text-muted: #b8afa2;
+  --text-faint: #847b6f;
+
+  --border-soft: #332f29;
+  --border-strong: #474138;
+
+  --accent-seal: #e06558;
+  --accent-seal-hover: #eb7a6e;
+  --accent-seal-soft: rgba(224, 101, 88, 0.14);
+
+  --accent-jade: #46b597;
+  --accent-jade-soft: rgba(70, 181, 151, 0.14);
+
+  --accent-ink: #6da3e3;
+  --accent-ink-soft: rgba(109, 163, 227, 0.14);
+
+  --accent-ochre: #e3a244;
+  --accent-ochre-soft: rgba(227, 162, 68, 0.14);
+
+  --tone-1: #6fb2f7;
+  --tone-2: #52c7a4;
+  --tone-3: #e8aa4d;
+  --tone-4: #ee7569;
+  --tone-5: #a79e92;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 10px 26px rgba(0, 0, 0, 0.35);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--bg-page);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+button, input, select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+/* Scrollbar polish */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 99px;
+}
+
+
+/* Buttons, Inputs, Badges & Cards */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 500;
+  transition: all 0.15s ease;
+}
+
+.icon-btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+
+.search-input {
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-card);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.search-input:focus {
+  border-color: var(--accent-seal);
+}
+
+
+.tag-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badge-seal {
+  background: var(--accent-seal-soft);
+  color: var(--accent-seal);
+}
+
+.badge-jade {
+  background: var(--accent-jade-soft);
+  color: var(--accent-jade);
+}
+
+.badge-ink {
+  background: var(--accent-ink-soft);
+  color: var(--accent-ink);
+}
+
+.badge-ochre {
+  background: var(--accent-ochre-soft);
+  color: var(--accent-ochre);
+}
+
+.badge-neutral {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.btn:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.btn-primary {
+  background: var(--accent-seal);
+  border-color: var(--accent-seal);
+  color: #fff;
+}
+
+.btn-primary:hover {
+  background: var(--accent-seal-hover);
+  border-color: var(--accent-seal-hover);
+}
+
+.btn-jade {
+  background: var(--accent-jade);
+  border-color: var(--accent-jade);
+  color: #fff;
+}
+
+.btn-jade:hover {
+  background: var(--accent-jade);
+  border-color: var(--accent-jade);
+  color: #fff;
+  opacity: 0.9;
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+/* Lesson Section Tabs */
+
+.card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+
+/* Full-width pages (Vocab Bank, Core 600 & Mock Exam) */
+.fullpage-container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 24px 20px 56px;
+}
+
+
+/* Floating Popover & Toast */
+/* Vocab Tooltip Popover */
+.vocab-popover {
+  position: fixed;
+  z-index: 90;
+  max-width: 300px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--accent-seal);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: var(--shadow-md);
+  display: none;
+}
+
+.vocab-popover.open {
+  display: block;
+}
+
+/* Lesson Footer Navigation */
+
+/* Non-blocking Toast Notification */
+.app-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 20px;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(380px, calc(100vw - 32px));
+  padding: 11px 15px;
+  border-radius: 12px;
+  background: var(--text-main);
+  color: var(--bg-card);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.app-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.app-toast-btn {
+  border: none;
+  background: var(--accent-seal);
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.loading-card {
+  text-align: center;
+  padding: 40px 20px;
+  color: var(--text-muted);
+  font-size: 14.5px;
+}

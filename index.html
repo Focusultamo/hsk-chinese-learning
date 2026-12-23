@@ -13,7 +13,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/study.css" />
+  <link rel="stylesheet" href="css/features.css" />
 </head>
 <body>
   <header class="topbar">
@@ -55,26 +58,6 @@
   <div id="vocab-popover" class="vocab-popover" role="dialog" aria-live="polite"></div>
   <div id="app-toast" class="app-toast" role="status" aria-live="polite"></div>
 
-  <!-- HSK 1-6 Official Textbook Data Modules (146 Lessons) -->
-  <script src="data/hsk1.js"></script>
-  <script src="data/hsk2.js"></script>
-  <script src="data/hsk3.js"></script>
-  <script src="data/hsk4.js"></script>
-  <script src="data/hsk5a.js"></script>
-  <script src="data/hsk5b.js"></script>
-  <script src="data/hsk6a.js"></script>
-  <script src="data/hsk6b.js"></script>
-  <!-- Dedicated Lesson Content (เนื้อหา) & Dialogue (บทสนทนา) Enrichments -->
-  <script src="data/enrich_hsk1_3.js"></script>
-  <script src="data/enrich_hsk4.js"></script>
-  <script src="data/enrich_hsk5a.js"></script>
-  <script src="data/enrich_hsk5b.js"></script>
-  <script src="data/enrich_hsk6a.js"></script>
-  <script src="data/enrich_hsk6b.js"></script>
-  <!-- Top 600 Spoken Chinese Characters (~80% Conversation Coverage) -->
-  <script src="data/core600.js"></script>
-  <!-- Semantic Radicals (部首), Phonetic Families (形声字) & Pinyin IME Picker -->
-  <script src="data/components.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>
