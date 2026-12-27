@@ -1,0 +1,13 @@
+{
+  "name": "hsk-chinese-learning",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build js/firebase-sdk-entry.js --outfile=js/vendor/firebase-sdk.js --format=esm --target=browser --minify",
+    "start": "node server.js"
+  },
+  "devDependencies": {
+    "firebase": "^11.10.0"
+  }
+}

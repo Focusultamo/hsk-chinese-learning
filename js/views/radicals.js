@@ -1,5 +1,6 @@
 import { RADICAL_CATS } from "../config.js";
-import { state, saveProgress, isSavedInNotebook } from "../state.js";
+import { state, isSavedInNotebook } from "../state.js";
+import { syncProgressField } from "../cloud-sync.js";
 import { esc, stripTones, renderPinyin, shuffle, tallyChecked } from "../utils.js";
 import { stopSpeech, speakZh, speakCompare } from "../speech.js";
 import { clearTianzigeStrokes } from "../tianzige.js";
@@ -744,9 +745,7 @@ export function handleRadicalsClick(e, { render, switchMode }) {
   const radMasterBtn = e.target.closest("[data-rad-master]");
   if (radMasterBtn) {
     const id = radMasterBtn.dataset.radMaster;
-    state.progress.masteredRadicals[id] = !state.progress.masteredRadicals[id];
-    saveProgress();
-    render();
+    syncProgressField("masteredRadicals", id, !state.progress.masteredRadicals[id]);
     return true;
   }
 
@@ -776,9 +775,7 @@ export function handleRadicalsClick(e, { render, switchMode }) {
   const phMasterBtn = e.target.closest("[data-ph-master]");
   if (phMasterBtn) {
     const ch = phMasterBtn.dataset.phMaster;
-    state.progress.masteredPhonetics[ch] = !state.progress.masteredPhonetics[ch];
-    saveProgress();
-    render();
+    syncProgressField("masteredPhonetics", ch, !state.progress.masteredPhonetics[ch]);
     return true;
   }
 

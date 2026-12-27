@@ -1,6 +1,12 @@
-import { LEVELS, TOTAL_LESSONS, THEME_KEY } from "./config.js";
+import { LEVELS, TOTAL_LESSONS } from "./config.js";
 import { state, getLessonById, getLevelStats, getTotalCompletedCount } from "./state.js";
 import { ensureModeData } from "./data-loader.js";
+import {
+  initCloudSync,
+  signInWithGoogle,
+  signOutAccount,
+  syncPreferencesIfSignedIn
+} from "./cloud-sync.js";
 import { esc, updateSearchWithFocus } from "./utils.js";
 import { stopSpeech, speakZh } from "./speech.js";
 import { clearTianzigeStrokes, initTianzigeBoard } from "./tianzige.js";
@@ -22,6 +28,74 @@ import {
 
 const NON_LEVEL_MODES = new Set(["core600", "radicals", "notebook"]);
 
+function renderSyncAccountSlot() {
+  const slot = document.getElementById("sync-auth-slot");
+  if (!slot) return;
+  const { user, syncStatus, menuOpen } = state.auth;
+
+  if (!user) {
+    slot.innerHTML = `
+      <button class="btn btn-sm btn-primary sync-signin-btn" data-auth-signin="1" type="button" title="เข้าสู่ระบบด้วย Google เพื่อซิงก์สมุดจดศัพท์และบทเรียนข้ามทุกอุปกรณ์">
+        ☁️ เข้าสู่ระบบด้วย Google
+      </button>
+    `;
+    return;
+  }
+
+  const label = (user.displayName || user.email || "บัญชีของฉัน").split(" ")[0].slice(0, 14);
+  const dotClass = syncStatus === "syncing" ? "syncing" : (syncStatus === "error" ? "error" : "synced");
+  const statusText = syncStatus === "syncing"
+    ? "กำลังซิงก์..."
+    : (syncStatus === "error" ? "ซิงก์ขัดข้อง" : "ซิงก์ครบทุกอุปกรณ์แล้ว");
+
+  slot.innerHTML = `
+    <div class="sync-user-wrap">
+      <button class="icon-btn sync-user-btn" data-auth-menu="1" type="button" title="${esc(user.email || label)} · ${esc(statusText)}">
+        <span class="sync-dot ${dotClass}" aria-hidden="true"></span>
+        <span class="sync-user-label">${esc(label)}</span>
+      </button>
+      ${
+        menuOpen
+          ? `<div class="sync-menu" role="menu">
+               <div class="sync-menu-email">${esc(user.displayName || "บัญชี Google")}</div>
+               <div class="sync-menu-sub">${esc(user.email)}</div>
+               <div class="sync-menu-status">
+                 <span class="sync-dot ${dotClass}" aria-hidden="true"></span>
+                 <span>${esc(statusText)}</span>
+               </div>
+               <button class="btn btn-sm" style="width:100%;justify-content:center;margin-top:8px;" data-auth-signout="1" type="button">ออกจากระบบ</button>
+             </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+function renderAuthBanner() {
+  const slot = document.getElementById("auth-banner-slot");
+  if (!slot) return;
+  const { error, popupFallbackUrl } = state.auth;
+  if (!error && !popupFallbackUrl) {
+    slot.innerHTML = "";
+    return;
+  }
+  slot.innerHTML = `
+    <div class="auth-banner" role="alert">
+      <div class="auth-banner-inner">
+        <span>⚠️ ${esc(error || "ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบได้")}</span>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${
+            popupFallbackUrl
+              ? `<a class="btn btn-sm btn-primary" href="${esc(popupFallbackUrl)}" target="_blank" rel="noopener noreferrer">เปิดในเบราว์เซอร์เพื่อเข้าสู่ระบบ ↗</a>`
+              : ""
+          }
+          <button class="btn btn-sm" data-auth-dismiss="1" type="button">ปิด</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function updateHeaderProgress() {
   const badge = document.getElementById("overall-progress-badge");
   if (badge) {
@@ -38,6 +112,8 @@ function updateHeaderProgress() {
     const nLen = (state.progress.myNotes || []).length;
     nbBtn.textContent = nLen > 0 ? `สมุดจดศัพท์ (${nLen})` : "สมุดจดศัพท์";
   }
+  renderSyncAccountSlot();
+  renderAuthBanner();
 }
 
 function renderLevelStrip() {
@@ -115,6 +191,7 @@ function switchMode(mode) {
   stopSpeech();
   state.appMode = mode;
   state.sidebarOpen = false;
+  state.auth.menuOpen = false;
   loadAndRender(mode, state.level);
 }
 
@@ -146,11 +223,12 @@ async function jumpToLesson(lessonId) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
-function applyTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
+function applyTheme(theme, syncToCloud = true) {
+  const resolved = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", resolved);
   const btn = document.getElementById("theme-toggle");
-  if (btn) btn.textContent = theme === "dark" ? "☀️ โหมดสว่าง" : "🌙 โหมดมืด";
-  try { localStorage.setItem(THEME_KEY, theme); } catch (_) {}
+  if (btn) btn.textContent = resolved === "dark" ? "☀️" : "🌙";
+  if (syncToCloud) syncPreferencesIfSignedIn();
 }
 
 const viewContext = { render, switchMode };
@@ -161,6 +239,16 @@ document.addEventListener("click", (e) => {
   const vocabHit = e.target.closest(".vocab-hit");
   if (vocabHit) { e.stopPropagation(); showVocabPopover(vocabHit.dataset.vocabZh, vocabHit); return; }
   if (pop && pop.classList.contains("open") && !e.target.closest("#vocab-popover")) closeVocabPopover();
+
+  if (state.auth.menuOpen && !e.target.closest(".sync-user-wrap")) {
+    state.auth.menuOpen = false;
+    renderSyncAccountSlot();
+  }
+
+  if (e.target.closest("[data-auth-signin]")) { signInWithGoogle(); return; }
+  if (e.target.closest("[data-auth-menu]")) { state.auth.menuOpen = !state.auth.menuOpen; renderSyncAccountSlot(); return; }
+  if (e.target.closest("[data-auth-signout]")) { state.auth.menuOpen = false; signOutAccount(); return; }
+  if (e.target.closest("[data-auth-dismiss]")) { state.auth.error = ""; state.auth.popupFallbackUrl = ""; renderAuthBanner(); return; }
 
   const speakBtn = e.target.closest("[data-speak]");
   if (speakBtn) {
@@ -188,7 +276,7 @@ document.addEventListener("click", (e) => {
 
   if (e.target.closest("#theme-toggle")) {
     const nextTheme = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-    applyTheme(nextTheme);
+    applyTheme(nextTheme, true);
     if (
       (state.appMode === "textbook" && (state.activeTab === "all" || state.activeTab === "vocab")) ||
       (state.appMode === "core600" && state.core600View === "write")
@@ -198,7 +286,6 @@ document.addEventListener("click", (e) => {
     return;
   }
 
-  // Shared brush toggle (used in both Textbook Vocab and Core 600 Write)
   const brushBtn = e.target.closest("[data-brush]");
   if (brushBtn) { state.brushColor = brushBtn.dataset.brush; render(); return; }
 
@@ -219,17 +306,14 @@ document.addEventListener("click", (e) => {
     const entry = lesson && (lesson.vocab || []).find((v) => v.zh === zh);
     if (entry) {
       if (qsVocab.closest("#vocab-popover")) closeVocabPopover();
-      quickAddToNotebook(
-        {
-          zh: entry.zh,
-          pinyin: entry.pinyin,
-          meaning: entry.th,
-          tag: "HSK 1–6",
-          example: entry.ex || "",
-          note: `${lesson.book} บทที่ ${lesson.lesson} (${entry.pos} · ${entry.posTh})`
-        },
-        render
-      );
+      quickAddToNotebook({
+        zh: entry.zh,
+        pinyin: entry.pinyin,
+        meaning: entry.th,
+        tag: "HSK 1–6",
+        example: entry.ex || "",
+        note: `${lesson.book} บทที่ ${lesson.lesson} (${entry.pos} · ${entry.posTh})`
+      });
     }
     return;
   }
@@ -239,17 +323,14 @@ document.addEventListener("click", (e) => {
     const rk = parseInt(qsC600.dataset.quickSaveC600, 10);
     const it = (state.core600 || []).find((c) => c.rank === rk);
     if (it) {
-      quickAddToNotebook(
-        {
-          zh: it.char,
-          pinyin: it.pinyin,
-          meaning: `${it.th} (${it.en})`,
-          tag: "600 อักษรหลัก",
-          example: `${it.wordZh} (${it.wordPinyin}) — ${it.wordEn}`,
-          note: `600 อักษรหลัก อันดับ #${it.rank} · HSK ${it.hsk}`
-        },
-        render
-      );
+      quickAddToNotebook({
+        zh: it.char,
+        pinyin: it.pinyin,
+        meaning: `${it.th} (${it.en})`,
+        tag: "600 อักษรหลัก",
+        example: `${it.wordZh} (${it.wordPinyin}) — ${it.wordEn}`,
+        note: `600 อักษรหลัก อันดับ #${it.rank} · HSK ${it.hsk}`
+      });
     }
     return;
   }
@@ -260,22 +341,18 @@ document.addEventListener("click", (e) => {
     const fam = ((state.components && state.components.phonetics) || []).find((f) => f.id === famId);
     const mem = fam && fam.members[parseInt(idxStr, 10) || 0];
     if (fam && mem) {
-      quickAddToNotebook(
-        {
-          zh: mem.char,
-          pinyin: mem.pinyin,
-          meaning: `${mem.th} (${mem.en})`,
-          tag: "รากศัพท์·形声",
-          example: mem.word || "",
-          note: `${mem.char} = ${mem.radical} (${mem.radTh}/${mem.radEn}) + ${fam.base} (${fam.pinyin})`
-        },
-        render
-      );
+      quickAddToNotebook({
+        zh: mem.char,
+        pinyin: mem.pinyin,
+        meaning: `${mem.th} (${mem.en})`,
+        tag: "รากศัพท์·形声",
+        example: mem.word || "",
+        note: `${mem.char} = ${mem.radical} (${mem.radTh}/${mem.radEn}) + ${fam.base} (${fam.pinyin})`
+      });
     }
     return;
   }
 
-  // Delegate remaining clicks to the active view module only
   if (state.appMode === "textbook") handleTextbookClick(e, viewContext);
   else if (state.appMode === "vocab") handleVocabBankClick(e, viewContext);
   else if (state.appMode === "exam") handleExamClick(e, viewContext);
@@ -284,7 +361,6 @@ document.addEventListener("click", (e) => {
   else if (state.appMode === "notebook") handleNotebookClick(e, viewContext);
 });
 
-// Unified search-input focus preservation + notebook form sync
 const SEARCH_BINDINGS = {
   "chapter-search": (v) => { state.searchQuery = v; },
   "vb-search": (v) => { state.vocabBankQuery = v; },
@@ -312,11 +388,10 @@ document.addEventListener("submit", (e) => {
 });
 
 async function init() {
-  try {
-    const savedTheme = localStorage.getItem(THEME_KEY);
-    if (savedTheme === "dark" || savedTheme === "light") applyTheme(savedTheme);
-  } catch (_) {}
-
+  initCloudSync({
+    onStateChange: render,
+    onApplyTheme: (theme) => applyTheme(theme, false)
+  });
   if ("speechSynthesis" in window && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices();
   await loadAndRender(state.appMode, state.level);
 }

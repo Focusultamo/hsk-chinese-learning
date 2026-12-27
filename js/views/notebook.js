@@ -1,5 +1,11 @@
 import { NB_DEFAULT_TAGS, NB_SAMPLE_NOTES } from "../config.js";
-import { state, saveProgress, resetNbForm } from "../state.js";
+import { state, resetNbForm } from "../state.js";
+import {
+  ensureSignedInForSave,
+  syncVocabNoteUpsert,
+  syncVocabNotesBatch,
+  syncVocabNoteDelete
+} from "../cloud-sync.js";
 import {
   esc,
   stripTones,
@@ -68,31 +74,29 @@ async function lookupWordInApp(zh) {
   return null;
 }
 
-export function quickAddToNotebook(payload, render) {
+export async function quickAddToNotebook(payload) {
   const cleanZh = String(payload.zh || "").trim();
   if (!cleanZh) return;
-  const notes = state.progress.myNotes || (state.progress.myNotes = []);
+  const user = await ensureSignedInForSave();
+  if (!user) return;
+
+  const notes = state.progress.myNotes || [];
   if (notes.some((n) => n.zh === cleanZh)) {
     showToast(`「${cleanZh}」อยู่ในสมุดจดศัพท์ของคุณแล้ว`, state.appMode !== "notebook");
     return;
   }
-  const now = Date.now();
-  notes.unshift({
-    id: `nb-${now}-${Math.random().toString(36).slice(2, 6)}`,
+  const saved = await syncVocabNoteUpsert({
     zh: cleanZh,
-    pinyin: convertNumericPinyin(payload.pinyin || ""),
-    meaning: String(payload.meaning || "").trim(),
-    tag: String(payload.tag || "ชีวิตประจำวัน").trim() || "ชีวิตประจำวัน",
-    example: String(payload.example || "").trim(),
-    note: String(payload.note || "").trim(),
-    mastered: false,
-    createdAt: now,
-    updatedAt: now
+    pinyin: payload.pinyin || "",
+    meaning: payload.meaning || "",
+    tag: payload.tag || "ชีวิตประจำวัน",
+    example: payload.example || "",
+    note: payload.note || "",
+    mastered: false
   });
-  state.nbQuiz = null;
-  saveProgress();
-  showToast(`✓ บันทึก 「${cleanZh}」 ลงสมุดจดศัพท์แล้ว!`, state.appMode !== "notebook");
-  if (render) render();
+  if (saved) {
+    showToast(`✓ บันทึก 「${cleanZh}」 ลงสมุดและซิงก์ทุกอุปกรณ์แล้ว!`, state.appMode !== "notebook");
+  }
 }
 
 function getFilteredNotebookNotes() {
@@ -175,37 +179,19 @@ function exportNotebookCSV() {
   showToast(`✓ ส่งออกไฟล์ CSV แล้ว (${notes.length} คำ — เปิดใน Excel/Sheets ได้ทันที)`, false);
 }
 
-function importNotebookJSON(file, render) {
-  readFileText(file, (text) => {
+function importNotebookJSON(file) {
+  readFileText(file, async (text) => {
     try {
       const parsed = JSON.parse(text || "{}");
       const incoming = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.notes) ? parsed.notes : []);
       if (!incoming.length) { showToast("ไม่พบรายการคำศัพท์ในไฟล์ที่เลือก", false); return; }
-      const notes = state.progress.myNotes || (state.progress.myNotes = []);
-      let added = 0;
-      incoming.forEach((item) => {
-        const zh = String(item.zh || "").trim();
-        const meaning = String(item.meaning || "").trim();
-        if (!zh || !meaning || notes.some((n) => n.zh === zh)) return;
-        const now = Date.now() + added;
-        notes.unshift({
-          id: `nb-${now}-${Math.random().toString(36).slice(2, 6)}`,
-          zh,
-          pinyin: convertNumericPinyin(item.pinyin || ""),
-          meaning,
-          tag: String(item.tag || "ชีวิตประจำวัน").trim() || "ชีวิตประจำวัน",
-          example: String(item.example || "").trim(),
-          note: String(item.note || "").trim(),
-          mastered: !!item.mastered,
-          createdAt: item.createdAt || now,
-          updatedAt: item.updatedAt || now
-        });
-        added++;
-      });
-      state.nbQuiz = null;
-      saveProgress();
-      showToast(`✓ นำเข้าคำศัพท์ใหม่ ${added} คำสำเร็จ!`, false);
-      render();
+      const added = await syncVocabNotesBatch(incoming);
+      if (added === null) return;
+      if (added > 0) {
+        showToast(`✓ นำเข้าคำศัพท์ใหม่ ${added} คำและซิงก์ทุกอุปกรณ์แล้ว!`, false);
+      } else {
+        showToast("คำศัพท์ในไฟล์มีอยู่ในสมุดของคุณครบแล้ว", false);
+      }
     } catch (_) {
       showToast("ไฟล์ JSON ไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง", false);
     }
@@ -241,7 +227,7 @@ function renderNotebookList() {
             <span>อักษรจีน (Hanzi) *</span>
             <button class="btn btn-sm" style="padding:2px 8px;font-size:11.5px;" data-nb-lookup="1" type="button" title="ค้นหาพินอินและความหมายอัตโนมัติจากคลัง HSK / 600 อักษร">🔍 ดึงอัตโนมัติ</button>
           </label>
-          <input id="nb-zh" class="nb-input nb-input-zh" type="text" placeholder="เช่น 加油, 请问, 好吃..." value="${esc(f.zh)}" autocomplete="off" />
+          <input id="nb-zh" class="nb-input nb-input-zh" type="text" maxlength="60" placeholder="เช่น 加油, 请问, 好吃..." value="${esc(f.zh)}" autocomplete="off" />
         </div>
 
         <div class="nb-field">
@@ -249,19 +235,19 @@ function renderNotebookList() {
             <span>พินอิน (Pinyin)</span>
             <button class="btn btn-sm" style="padding:2px 8px;font-size:11.5px;" data-nb-convert-py="1" type="button" title="แปลงตัวเลข 1-4 เป็นวรรณยุกต์">✨ แปลงวรรณยุกต์</button>
           </label>
-          <input id="nb-pinyin" class="nb-input" type="text" placeholder="เช่น jiāyóu หรือ jia1you2" value="${esc(f.pinyin)}" autocomplete="off" />
+          <input id="nb-pinyin" class="nb-input" type="text" maxlength="160" placeholder="เช่น jiāyóu หรือ jia1you2" value="${esc(f.pinyin)}" autocomplete="off" />
         </div>
 
         <div class="nb-field">
           <label class="nb-label" for="nb-meaning"><span>ความหมาย (ไทย / Eng) *</span></label>
-          <input id="nb-meaning" class="nb-input" type="text" placeholder="เช่น สู้ๆ / เติมพลัง (keep going)" value="${esc(f.meaning)}" autocomplete="off" />
+          <input id="nb-meaning" class="nb-input" type="text" maxlength="300" placeholder="เช่น สู้ๆ / เติมพลัง (keep going)" value="${esc(f.meaning)}" autocomplete="off" />
         </div>
       </div>
 
       <div class="nb-form-grid-2">
         <div class="nb-field">
           <label class="nb-label" for="nb-example"><span>ตัวอย่างประโยค (ถ้ามี)</span></label>
-          <input id="nb-example" class="nb-input" type="text" placeholder="เช่น 明天考试，加油！" value="${esc(f.example)}" autocomplete="off" />
+          <input id="nb-example" class="nb-input" type="text" maxlength="400" placeholder="เช่น 明天考试，加油！" value="${esc(f.example)}" autocomplete="off" />
         </div>
 
         <div class="nb-field">
@@ -274,7 +260,7 @@ function renderNotebookList() {
             </select>
             ${
               f.tag === "__custom__"
-                ? `<input id="nb-custom-tag" class="nb-input" style="flex:1;" type="text" placeholder="ชื่อแท็ก เช่น HSK 2 บท 5" value="${esc(f.customTag)}" />`
+                ? `<input id="nb-custom-tag" class="nb-input" style="flex:1;" type="text" maxlength="60" placeholder="ชื่อแท็ก เช่น HSK 2 บท 5" value="${esc(f.customTag)}" />`
                 : ""
             }
           </div>
@@ -283,7 +269,7 @@ function renderNotebookList() {
 
       <div class="nb-field" style="margin-top:10px;">
         <label class="nb-label" for="nb-note"><span>💡 โน้ตช่วยจำ / รากศัพท์-ส่วนประกอบ (Memory Note)</span></label>
-        <textarea id="nb-note" class="nb-textarea" rows="2" placeholder="เช่น 请 = 讠(คำพูด) + 青(qīng) · หรือจดทริคช่วยจำของตัวเอง...">${esc(f.note)}</textarea>
+        <textarea id="nb-note" class="nb-textarea" rows="2" maxlength="600" placeholder="เช่น 请 = 讠(คำพูด) + 青(qīng) · หรือจดทริคช่วยจำของตัวเอง...">${esc(f.note)}</textarea>
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;">
@@ -344,7 +330,7 @@ function renderNotebookList() {
         <div style="font-size:36px;margin-bottom:8px;">📓</div>
         <h3 style="margin:0 0 6px;font-size:18px;">ยังไม่มีคำศัพท์ในสมุดจดของคุณ</h3>
         <p style="margin:0 auto 14px;max-width:480px;font-size:14px;color:var(--text-muted);">
-          พิมพ์คำศัพท์ภาษาจีนด้านบนแล้วกด <strong>บันทึก</strong> (หรือลองพิมพ์อักษรจีนแล้วกด <strong>🔍 ดึงอัตโนมัติ</strong>) — คำศัพท์ทุกคำจะถูกบันทึกไว้ในเบราว์เซอร์ของคุณอัตโนมัติ!
+          พิมพ์คำศัพท์ภาษาจีนด้านบนแล้วกด <strong>บันทึก</strong> (หรือลองพิมพ์อักษรจีนแล้วกด <strong>🔍 ดึงอัตโนมัติ</strong>) — เข้าสู่ระบบด้วย Google แล้วคำศัพท์ทุกคำจะซิงก์อัตโนมัติตรงกันทุกอุปกรณ์!
         </p>
         <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
           <button class="btn btn-primary btn-sm" data-nb-focus-zh="1" type="button">✍️ เริ่มจดคำแรกเลย</button>
@@ -588,7 +574,7 @@ export function renderNotebookView(root) {
         <div style="max-width:720px;">
           <div class="tag-row" style="margin-bottom:8px;">
             <span class="badge badge-seal">我的生词本 · MY NOTEBOOK</span>
-            <span class="badge badge-ink">บันทึกอัตโนมัติในเครื่อง</span>
+            <span class="badge badge-ink">ซิงก์อัตโนมัติทุกอุปกรณ์</span>
             <span class="badge badge-jade">Auto-Lookup + Flashcards + Quiz</span>
           </div>
           <h2 class="lesson-title-zh" style="font-size:clamp(22px,3.2vw,30px);margin-bottom:4px;">
@@ -714,23 +700,12 @@ export function handleNotebookClick(e, { render }) {
   }
 
   if (e.target.closest("[data-nb-load-samples]")) {
-    const notes = state.progress.myNotes || (state.progress.myNotes = []);
-    const now = Date.now();
-    NB_SAMPLE_NOTES.forEach((s, idx) => {
-      if (!notes.some((n) => n.zh === s.zh)) {
-        notes.push({
-          id: `nb-${now + idx}-${Math.random().toString(36).slice(2, 6)}`,
-          ...s,
-          mastered: false,
-          createdAt: now - idx * 60000,
-          updatedAt: now - idx * 60000
-        });
+    syncVocabNotesBatch(NB_SAMPLE_NOTES).then((added) => {
+      if (added && added > 0) {
+        state.nbQuiz = null;
+        showToast(`✓ เพิ่มคำศัพท์ตัวอย่าง ${added} คำและซิงก์ทุกอุปกรณ์แล้ว!`, false);
       }
     });
-    state.nbQuiz = null;
-    saveProgress();
-    showToast("✓ เพิ่มคำศัพท์ตัวอย่าง 3 คำให้เรียบร้อย!", false);
-    render();
     return true;
   }
 
@@ -743,7 +718,9 @@ export function handleNotebookClick(e, { render }) {
   const nbMasterBtn = e.target.closest("[data-nb-master]");
   if (nbMasterBtn) {
     const target = (state.progress.myNotes || []).find((n) => n.id === nbMasterBtn.dataset.nbMaster);
-    if (target) { target.mastered = !target.mastered; target.updatedAt = Date.now(); saveProgress(); render(); }
+    if (target) {
+      syncVocabNoteUpsert({ ...target, mastered: !target.mastered, updatedAt: Date.now() }, target.id);
+    }
     return true;
   }
 
@@ -776,13 +753,14 @@ export function handleNotebookClick(e, { render }) {
   const nbDelConfirm = e.target.closest("[data-nb-delete-confirm]");
   if (nbDelConfirm) {
     const id = nbDelConfirm.dataset.nbDeleteConfirm;
-    state.progress.myNotes = (state.progress.myNotes || []).filter((n) => n.id !== id);
-    if (state.nbEditId === id) resetNbForm();
-    state.nbConfirmDeleteId = null;
-    state.nbQuiz = null;
-    saveProgress();
-    showToast("🗑️ ลบคำศัพท์ออกจากสมุดแล้ว", false);
-    render();
+    syncVocabNoteDelete(id).then((ok) => {
+      if (!ok) return;
+      if (state.nbEditId === id) resetNbForm();
+      state.nbConfirmDeleteId = null;
+      state.nbQuiz = null;
+      showToast("🗑️ ลบคำศัพท์ออกจากสมุดแล้ว", false);
+      render();
+    });
     return true;
   }
 
@@ -808,15 +786,15 @@ export function handleNotebookClick(e, { render }) {
   if (nbFcMaster) {
     const target = (state.progress.myNotes || []).find((n) => n.id === nbFcMaster.dataset.nbFcMaster);
     if (target) {
-      target.mastered = !target.mastered;
-      target.updatedAt = Date.now();
-      saveProgress();
-      if (target.mastered) {
-        const newDeck = getNotebookFlashcardDeck();
-        state.nbFcIdx = advanceAfterMaster(state.nbFcIdx, newDeck.length, state.nbFcOnlyUnknown);
-        state.nbFcFlipped = false;
-      }
-      render();
+      const nextMastered = !target.mastered;
+      syncVocabNoteUpsert({ ...target, mastered: nextMastered, updatedAt: Date.now() }, target.id).then((saved) => {
+        if (saved && nextMastered) {
+          const newDeck = getNotebookFlashcardDeck();
+          state.nbFcIdx = advanceAfterMaster(state.nbFcIdx, newDeck.length, state.nbFcOnlyUnknown);
+          state.nbFcFlipped = false;
+          render();
+        }
+      });
     }
     return true;
   }
@@ -880,7 +858,7 @@ export function handleNotebookChange(e, { render }) {
   }
   if (e.target.id === "nb-import-file") {
     const file = e.target.files && e.target.files[0];
-    if (file) importNotebookJSON(file, render);
+    if (file) importNotebookJSON(file);
     e.target.value = "";
     return true;
   }
@@ -903,33 +881,34 @@ export function handleNotebookSubmit(e, { render }) {
     : (state.nbForm.tag || "ชีวิตประจำวัน");
   const example = (state.nbForm.example || "").trim();
   const note = (state.nbForm.note || "").trim();
-  const notes = state.progress.myNotes || (state.progress.myNotes = []);
+  const editId = state.nbEditId || null;
+  const existing = editId ? (state.progress.myNotes || []).find((n) => n.id === editId) : null;
   const now = Date.now();
 
-  if (state.nbEditId) {
-    const existing = notes.find((n) => n.id === state.nbEditId);
-    if (existing) {
-      Object.assign(existing, { zh, pinyin, meaning, tag: resolvedTag, example, note, updatedAt: now });
-    }
+  syncVocabNoteUpsert(
+    {
+      zh,
+      pinyin,
+      meaning,
+      tag: resolvedTag,
+      example,
+      note,
+      mastered: existing ? !!existing.mastered : false,
+      createdAt: existing && typeof existing.createdAt === "number" ? existing.createdAt : now,
+      updatedAt: now
+    },
+    editId
+  ).then((saved) => {
+    if (!saved) return;
     resetNbForm();
     state.nbQuiz = null;
-    saveProgress();
-    showToast(`✓ อัปเดตคำว่า 「${zh}」 เรียบร้อยแล้ว!`, false);
+    showToast(
+      editId
+        ? `✓ อัปเดตคำว่า 「${zh}」 และซิงก์ทุกอุปกรณ์แล้ว!`
+        : `✓ จดคำว่า 「${zh}」 ลงสมุดและซิงก์ทุกอุปกรณ์แล้ว!`,
+      false
+    );
     render();
-    return true;
-  }
-
-  notes.unshift({
-    id: `nb-${now}-${Math.random().toString(36).slice(2, 6)}`,
-    zh, pinyin, meaning, tag: resolvedTag, example, note,
-    mastered: false,
-    createdAt: now,
-    updatedAt: now
   });
-  resetNbForm();
-  state.nbQuiz = null;
-  saveProgress();
-  showToast(`✓ จดคำว่า 「${zh}」 ลงสมุดเรียบร้อย!`, false);
-  render();
   return true;
 }

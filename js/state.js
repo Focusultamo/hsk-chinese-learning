@@ -1,6 +1,6 @@
-import { LEVELS, STORAGE_KEY } from "./config.js";
+import { LEVELS } from "./config.js";
 
-function createDefaultProgress() {
+export function createEmptyProgress() {
   return {
     completedLessons: {},
     knownWords: {},
@@ -13,26 +13,6 @@ function createDefaultProgress() {
   };
 }
 
-function loadProgress() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const p = JSON.parse(raw);
-      return {
-        completedLessons: p.completedLessons || {},
-        knownWords: p.knownWords || {},
-        exerciseScores: p.exerciseScores || {},
-        examHistory: Array.isArray(p.examHistory) ? p.examHistory : [],
-        masteredCore600: p.masteredCore600 || {},
-        masteredRadicals: p.masteredRadicals || {},
-        masteredPhonetics: p.masteredPhonetics || {},
-        myNotes: Array.isArray(p.myNotes) ? p.myNotes : []
-      };
-    }
-  } catch (_) {}
-  return createDefaultProgress();
-}
-
 export const state = {
   // Loaded data slices (populated lazily by data-loader.js)
   byLevel: { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null },
@@ -40,6 +20,17 @@ export const state = {
   core600: null,
   components: null,
   loadError: "",
+
+  // Cloud account & real-time sync state
+  auth: {
+    ready: false,
+    user: null,
+    syncStatus: "signed_out", // "signed_out" | "syncing" | "synced" | "error"
+    lastSyncedAt: 0,
+    error: "",
+    popupFallbackUrl: "",
+    menuOpen: false
+  },
 
   // Navigation & global display toggles
   appMode: "textbook", // "textbook" | "core600" | "radicals" | "notebook" | "vocab" | "exam"
@@ -116,15 +107,9 @@ export const state = {
   nbQuizMode: "zh2meaning",
   nbQuiz: null,
 
-  // Persisted progress
-  progress: loadProgress()
+  // Synced user progress (populated from Cloud Firestore when signed in)
+  progress: createEmptyProgress()
 };
-
-export function saveProgress() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.progress));
-  } catch (_) {}
-}
 
 export function wordKey(lessonId, zh) {
   return `${lessonId}::${zh}`;
@@ -156,7 +141,6 @@ export function getLessonExState(lessonId) {
   return state.exerciseState[lessonId];
 }
 
-// Works accurately even before levels 2-6 JSON chunks are loaded.
 export function getLevelStats(level) {
   const lv = getLevelInfo(level);
   const total = lv ? lv.lessonCount : 0;

@@ -1,4 +1,5 @@
-import { state, saveProgress, isSavedInNotebook } from "../state.js";
+import { state, isSavedInNotebook } from "../state.js";
+import { syncProgressField } from "../cloud-sync.js";
 import { esc, stripTones, renderPinyin, shuffle, tallyChecked } from "../utils.js";
 import { speakZh } from "../speech.js";
 import { clearTianzigeStrokes, initTianzigeBoard, renderTianzigePanel } from "../tianzige.js";
@@ -463,9 +464,8 @@ export function handleCore600Click(e, { render }) {
   const cMaster = e.target.closest("[data-c600-master]");
   if (cMaster) {
     const ch = cMaster.dataset.c600Master;
-    state.progress.masteredCore600[ch] = !state.progress.masteredCore600[ch];
-    saveProgress();
-    render();
+    const nextVal = !state.progress.masteredCore600[ch];
+    syncProgressField("masteredCore600", ch, nextVal);
     return true;
   }
 
@@ -496,14 +496,15 @@ export function handleCore600Click(e, { render }) {
   const cFcMaster = e.target.closest("[data-c600-fc-master]");
   if (cFcMaster) {
     const ch = cFcMaster.dataset.c600FcMaster;
-    state.progress.masteredCore600[ch] = !state.progress.masteredCore600[ch];
-    saveProgress();
-    if (state.progress.masteredCore600[ch]) {
-      const newDeck = getCore600FlashcardDeck();
-      state.core600FcIdx = advanceAfterMaster(state.core600FcIdx, newDeck.length, state.core600FcOnlyUnknown);
-      state.core600FcFlipped = false;
-    }
-    render();
+    const nextVal = !state.progress.masteredCore600[ch];
+    syncProgressField("masteredCore600", ch, nextVal).then((ok) => {
+      if (ok && nextVal) {
+        const newDeck = getCore600FlashcardDeck();
+        state.core600FcIdx = advanceAfterMaster(state.core600FcIdx, newDeck.length, state.core600FcOnlyUnknown);
+        state.core600FcFlipped = false;
+        render();
+      }
+    });
     return true;
   }
 

@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "StudyProgress": {
+      "title": "Study Progress",
+      "description": "Per-user synced HSK 1-6 completion flags, mastered items (HSK vocab, Core 600, radicals, phonetics), and display preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this progress record.",
+          "maxLength": 128
+        },
+        "completedLessons": {
+          "type": "object",
+          "description": "Map of completed lesson ID (e.g. hsk1-1) to true."
+        },
+        "knownWords": {
+          "type": "object",
+          "description": "Map of known lessonId::zh keys (up to 1015 HSK 1-6 vocab items) to true."
+        },
+        "masteredCore600": {
+          "type": "object",
+          "description": "Map of mastered Core 600 Hanzi character to true."
+        },
+        "masteredRadicals": {
+          "type": "object",
+          "description": "Map of mastered radical ID to true."
+        },
+        "masteredPhonetics": {
+          "type": "object",
+          "description": "Map of mastered phono-semantic compound character to true."
+        },
+        "preferences": {
+          "type": "object",
+          "description": "Synced UI preferences: theme, showPinyin, toneColors, showThai, audioSpeed."
+        },
+        "updatedAt": {
+          "type": "integer",
+          "description": "Epoch timestamp in milliseconds of the last update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "completedLessons",
+        "knownWords",
+        "masteredCore600",
+        "masteredRadicals",
+        "masteredPhonetics",
+        "preferences",
+        "updatedAt"
+      ]
+    },
+    "ExerciseScore": {
+      "title": "Lesson Exercise Score",
+      "description": "Per-lesson exercise score stored under /studyProgress/{userId}/exerciseScores/{lessonId}.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128
+        },
+        "lessonId": {
+          "type": "string",
+          "description": "Lesson identifier matching the document ID (e.g. hsk1-1).",
+          "maxLength": 64
+        },
+        "score": {
+          "type": "integer",
+          "description": "Number of correct exercise answers (0..total)."
+        },
+        "total": {
+          "type": "integer",
+          "description": "Total number of exercises in the lesson (1..1000)."
+        },
+        "updatedAt": {
+          "type": "integer",
+          "description": "Epoch timestamp in milliseconds."
+        }
+      },
+      "required": [
+        "ownerId",
+        "lessonId",
+        "score",
+        "total",
+        "updatedAt"
+      ]
+    },
+    "ExamAttempt": {
+      "title": "Mock Exam Attempt",
+      "description": "Individual HSK mock exam attempt stored under /studyProgress/{userId}/examHistory/{examId}.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128
+        },
+        "level": {
+          "type": "integer",
+          "description": "HSK level tested (1..6)."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Correct answers count (0..total)."
+        },
+        "total": {
+          "type": "integer",
+          "description": "Total questions count (1..1000)."
+        },
+        "date": {
+          "type": "string",
+          "description": "Display date string.",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "integer",
+          "description": "Immutable creation epoch timestamp in milliseconds."
+        }
+      },
+      "required": [
+        "ownerId",
+        "level",
+        "score",
+        "total",
+        "date",
+        "createdAt"
+      ]
+    },
+    "VocabNote": {
+      "title": "Personal Vocabulary Note",
+      "description": "Individual vocabulary card in the user's Personal Vocab Notebook (我的生词本).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the note owner.",
+          "maxLength": 128
+        },
+        "zh": {
+          "type": "string",
+          "description": "Chinese word or characters.",
+          "maxLength": 60
+        },
+        "pinyin": {
+          "type": "string",
+          "description": "Pinyin pronunciation with tone marks.",
+          "maxLength": 160
+        },
+        "meaning": {
+          "type": "string",
+          "description": "Thai or English meaning.",
+          "maxLength": 300
+        },
+        "tag": {
+          "type": "string",
+          "description": "Category or source tag.",
+          "maxLength": 60
+        },
+        "example": {
+          "type": "string",
+          "description": "Optional example sentence.",
+          "maxLength": 400
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional memory note or radical breakdown.",
+          "maxLength": 600
+        },
+        "mastered": {
+          "type": "boolean",
+          "description": "Whether the learner has mastered this vocabulary note."
+        },
+        "createdAt": {
+          "type": "integer",
+          "description": "Immutable creation epoch timestamp in milliseconds."
+        },
+        "updatedAt": {
+          "type": "integer",
+          "description": "Last modification epoch timestamp in milliseconds."
+        }
+      },
+      "required": [
+        "ownerId",
+        "zh",
+        "pinyin",
+        "meaning",
+        "tag",
+        "example",
+        "note",
+        "mastered",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/studyProgress/{userId}": {
+      "schema": "StudyProgress",
+      "description": "Single per-user progress document (document ID equals ownerId / Firebase Auth UID)."
+    },
+    "/studyProgress/{userId}/exerciseScores/{lessonId}": {
+      "schema": "ExerciseScore",
+      "description": "Owner-scoped per-lesson exercise scores subcollection."
+    },
+    "/studyProgress/{userId}/examHistory/{examId}": {
+      "schema": "ExamAttempt",
+      "description": "Owner-scoped mock exam attempt history subcollection."
+    },
+    "/vocabNotes/{noteId}": {
+      "schema": "VocabNote",
+      "description": "Flat top-level collection of personal vocabulary notes scoped by ownerId."
+    }
+  }
+}

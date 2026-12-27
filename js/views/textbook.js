@@ -1,6 +1,5 @@
 import {
   state,
-  saveProgress,
   wordKey,
   getLevelInfo,
   getActiveLesson,
@@ -8,6 +7,7 @@ import {
   getLevelStats,
   isSavedInNotebook
 } from "../state.js";
+import { isSignedIn, syncProgressField, syncPreferencesIfSignedIn } from "../cloud-sync.js";
 import { esc, renderPinyin, highlightVocabInLine, shuffle, tallyChecked } from "../utils.js";
 import { stopSpeech, speakZh, playLineBlock } from "../speech.js";
 import { clearTianzigeStrokes, initTianzigeBoard, renderTianzigePanel } from "../tianzige.js";
@@ -372,6 +372,7 @@ function renderSectionExercises(lesson) {
   const exList = lesson.exercises || [];
   const exSt = getLessonExState(lesson.id);
   const { answered, correct } = tallyChecked(exList.length, exSt.checked);
+  const allAnswered = answered === exList.length && exList.length > 0;
 
   const summaryBar = `
     <div class="card" style="padding:14px 18px;">
@@ -382,7 +383,10 @@ function renderSectionExercises(lesson) {
             ตอบแล้ว ${answered}/${exList.length} ข้อ · คะแนน <strong style="color:var(--accent-jade);">${correct}/${exList.length}</strong>
           </span>
         </div>
-        <button class="btn btn-sm" data-reset-ex="1" type="button">↻ ทำแบบฝึกหัดใหม่</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          ${allAnswered && !isSignedIn() ? `<button class="btn btn-sm btn-primary" data-save-ex-score="1" type="button">☁️ เข้าสู่ระบบเพื่อบันทึกคะแนน</button>` : ""}
+          <button class="btn btn-sm" data-reset-ex="1" type="button">↻ ทำแบบฝึกหัดใหม่</button>
+        </div>
       </div>
     </div>
   `;
@@ -609,13 +613,15 @@ export function renderTextbookView(root, onRender) {
   }
 }
 
-function saveLessonExerciseScore(lesson, exSt) {
+async function saveLessonExerciseScore(lesson, exSt, forcePrompt = false) {
   const exList = lesson.exercises || [];
   const { answered, correct } = tallyChecked(exList.length, exSt.checked);
   if (answered === exList.length && exList.length > 0) {
-    state.progress.exerciseScores[lesson.id] = { score: correct, total: exList.length };
-    if (correct >= Math.ceil(exList.length * 0.5)) state.progress.completedLessons[lesson.id] = true;
-    saveProgress();
+    if (!forcePrompt && !isSignedIn()) return;
+    const ok = await syncProgressField("exerciseScores", lesson.id, { score: correct, total: exList.length });
+    if (ok && correct >= Math.ceil(exList.length * 0.5)) {
+      await syncProgressField("completedLessons", lesson.id, true);
+    }
   }
 }
 
@@ -664,9 +670,7 @@ export function handleTextbookClick(e, { render }) {
 
   if (e.target.closest("#speak-title-btn")) { speakZh(lesson.title, state.audioSpeed); return true; }
   if (e.target.closest("#toggle-complete-btn")) {
-    state.progress.completedLessons[lesson.id] = !state.progress.completedLessons[lesson.id];
-    saveProgress();
-    render();
+    syncProgressField("completedLessons", lesson.id, !state.progress.completedLessons[lesson.id]);
     return true;
   }
 
@@ -675,6 +679,7 @@ export function handleTextbookClick(e, { render }) {
     const k = toggleBtn.dataset.toggle;
     if (k === "slowAudio") state.audioSpeed = state.audioSpeed < 0.85 ? 0.95 : 0.74;
     else state[k] = !state[k];
+    syncPreferencesIfSignedIn();
     render();
     return true;
   }
@@ -691,9 +696,7 @@ export function handleTextbookClick(e, { render }) {
   const knownBtn = e.target.closest("[data-toggle-known]");
   if (knownBtn) {
     const k = wordKey(lesson.id, knownBtn.dataset.toggleKnown);
-    state.progress.knownWords[k] = !state.progress.knownWords[k];
-    saveProgress();
-    render();
+    syncProgressField("knownWords", k, !state.progress.knownWords[k]);
     return true;
   }
 
@@ -728,6 +731,11 @@ export function handleTextbookClick(e, { render }) {
   const charBtn = e.target.closest("[data-pick-char]");
   if (charBtn) { state.selectedChar = charBtn.dataset.pickChar; clearTianzigeStrokes(); render(); return true; }
 
+  if (e.target.closest("[data-save-ex-score]")) {
+    saveLessonExerciseScore(lesson, getLessonExState(lesson.id), true);
+    return true;
+  }
+
   if (e.target.closest("[data-reset-ex]")) {
     state.exerciseState[lesson.id] = { answers: {}, orderPlaced: {}, checked: {}, scriptOpen: {} };
     render();
@@ -739,7 +747,7 @@ export function handleTextbookClick(e, { render }) {
     exList: lesson.exercises || [],
     exSt,
     scopeId: lesson.id,
-    onAfterAnswer: () => saveLessonExerciseScore(lesson, exSt),
+    onAfterAnswer: () => saveLessonExerciseScore(lesson, exSt, false),
     render
   });
 }

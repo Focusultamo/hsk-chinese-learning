@@ -1,0 +1,250 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection `studyProgress` (ID: Firebase Auth UID `userId`) ->
+//    - ownerId: string (required, immutable, == userId, size 1..128)
+//    - completedLessons: map<string, true> (required, size <= 250)
+//    - knownWords: map<string, true> (required, size <= 2000; HSK 1-6 contains 1,015 distinct lessonId::zh keys)
+//    - masteredCore600: map<string, true> (required, size <= 700)
+//    - masteredRadicals: map<string, true> (required, size <= 150)
+//    - masteredPhonetics: map<string, true> (required, size <= 300)
+//    - preferences: map{theme, showPinyin, toneColors, showThai, audioSpeed} (required)
+//    - updatedAt: int (required, 1..8640000000000000, epoch ms)
+//
+// 2. Subcollection `studyProgress/{userId}/exerciseScores/{lessonId}` ->
+//    - ownerId: string (required, immutable, == userId, size 1..128)
+//    - lessonId: string (required, immutable, == lessonId doc ID, matches ^[a-zA-Z0-9_-]{1,64}$)
+//    - score: int (required, 0..total)
+//    - total: int (required, 1..1000)
+//    - updatedAt: int (required, 1..8640000000000000, epoch ms)
+//
+// 3. Subcollection `studyProgress/{userId}/examHistory/{examId}` ->
+//    - ownerId: string (required, immutable, == userId, size 1..128)
+//    - level: int (required, 1..6)
+//    - score: int (required, 0..total)
+//    - total: int (required, 1..1000)
+//    - date: string (required, size 0..40)
+//    - createdAt: int (required, immutable, 1..8640000000000000, epoch ms)
+//
+// 4. Collection `vocabNotes` (ID: client-generated noteId) ->
+//    - ownerId: string (required, immutable, == request.auth.uid, size 1..128)
+//    - zh: string (required, size 1..60)
+//    - pinyin: string (required, size 0..160)
+//    - meaning: string (required, size 1..300)
+//    - tag: string (required, size 1..60)
+//    - example: string (required, size 0..400)
+//    - note: string (required, size 0..600)
+//    - mastered: bool (required)
+//    - createdAt: int (required, immutable, 1..8640000000000000, epoch ms)
+//    - updatedAt: int (required, 1..8640000000000000, epoch ms)
+//
+// Access Matrix:
+// - `studyProgress/{userId}`:
+//     get: owner (`request.auth.uid == userId`)
+//     list: denied (clients read only their own document by UID)
+//     create: owner (`ownerId == userId` + `isValidStudyProgress`)
+//     update: owner (mutable: completedLessons, knownWords, masteredCore600, masteredRadicals,
+//             masteredPhonetics, preferences, updatedAt; immutable: ownerId; validated with `isValidStudyProgress`)
+//     delete: owner
+// - `studyProgress/{userId}/exerciseScores/{lessonId}`:
+//     get, list, delete: owner (`request.auth.uid == userId`)
+//     create: owner (`ownerId == userId` + `lessonId == docId` + `isValidExerciseScore`)
+//     update: owner (mutable: score, total, updatedAt; immutable: ownerId, lessonId; validated with `isValidExerciseScore`)
+// - `studyProgress/{userId}/examHistory/{examId}`:
+//     get, list, delete: owner (`request.auth.uid == userId`)
+//     create: owner (`ownerId == userId` + `isValidExamAttempt`)
+//     update: denied (exam attempts are append-only immutable records)
+// - `vocabNotes/{noteId}`:
+//     get, list: owner (`resource.data.ownerId == request.auth.uid`, aligned with `where('ownerId', '==', uid)`)
+//     create: authenticated owner (`request.resource.data.ownerId == request.auth.uid` + `isValidVocabNote`)
+//     update: owner (`resource.data.ownerId == request.auth.uid`; mutable: zh, pinyin, meaning, tag,
+//             example, note, mastered, updatedAt; immutable: ownerId, createdAt; validated with `isValidVocabNote`)
+//     delete: owner (`resource.data.ownerId == request.auth.uid`)
+// - All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasExactFields(data, fields) {
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEpochMs(ts) {
+      return ts is int && ts > 0 && ts <= 8640000000000000;
+    }
+
+    function isValidFlagMap(m, maxEntries) {
+      return m is map
+        && m.size() <= maxEntries
+        && m.values().hasOnly([true]);
+    }
+
+    function isValidPreferences(prefs) {
+      return prefs is map
+        && hasExactFields(prefs, ['theme', 'showPinyin', 'toneColors', 'showThai', 'audioSpeed'])
+        && prefs.theme in ['light', 'dark']
+        && prefs.showPinyin is bool
+        && prefs.toneColors is bool
+        && prefs.showThai is bool
+        && prefs.audioSpeed is number
+        && prefs.audioSpeed >= 0.5
+        && prefs.audioSpeed <= 1.5;
+    }
+
+    function isValidStudyProgress(data) {
+      return hasExactFields(data, [
+          'ownerId',
+          'completedLessons',
+          'knownWords',
+          'masteredCore600',
+          'masteredRadicals',
+          'masteredPhonetics',
+          'preferences',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && isValidFlagMap(data.completedLessons, 250)
+        && isValidFlagMap(data.knownWords, 2000)
+        && isValidFlagMap(data.masteredCore600, 700)
+        && isValidFlagMap(data.masteredRadicals, 150)
+        && isValidFlagMap(data.masteredPhonetics, 300)
+        && isValidPreferences(data.preferences)
+        && isValidEpochMs(data.updatedAt);
+    }
+
+    function isValidExerciseScore(data, lessonId) {
+      return hasExactFields(data, ['ownerId', 'lessonId', 'score', 'total', 'updatedAt'])
+        && data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.lessonId is string
+        && data.lessonId == lessonId
+        && data.lessonId.matches('^[a-zA-Z0-9_-]{1,64}$')
+        && data.total is int
+        && data.total >= 1
+        && data.total <= 1000
+        && data.score is int
+        && data.score >= 0
+        && data.score <= data.total
+        && isValidEpochMs(data.updatedAt);
+    }
+
+    function isValidExamAttempt(data) {
+      return hasExactFields(data, ['ownerId', 'level', 'score', 'total', 'date', 'createdAt'])
+        && data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.level is int
+        && data.level >= 1
+        && data.level <= 6
+        && data.total is int
+        && data.total >= 1
+        && data.total <= 1000
+        && data.score is int
+        && data.score >= 0
+        && data.score <= data.total
+        && data.date is string
+        && data.date.size() <= 40
+        && isValidEpochMs(data.createdAt);
+    }
+
+    function isValidVocabNote(data) {
+      return hasExactFields(data, [
+          'ownerId',
+          'zh',
+          'pinyin',
+          'meaning',
+          'tag',
+          'example',
+          'note',
+          'mastered',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.zh is string
+        && data.zh.size() > 0
+        && data.zh.size() <= 60
+        && data.pinyin is string
+        && data.pinyin.size() <= 160
+        && data.meaning is string
+        && data.meaning.size() > 0
+        && data.meaning.size() <= 300
+        && data.tag is string
+        && data.tag.size() > 0
+        && data.tag.size() <= 60
+        && data.example is string
+        && data.example.size() <= 400
+        && data.note is string
+        && data.note.size() <= 600
+        && data.mastered is bool
+        && isValidEpochMs(data.createdAt)
+        && isValidEpochMs(data.updatedAt);
+    }
+
+    match /studyProgress/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.ownerId == userId
+        && isValidStudyProgress(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && request.resource.data.ownerId == userId
+        && isValidStudyProgress(request.resource.data);
+      allow delete: if isOwner(userId);
+
+      match /exerciseScores/{lessonId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && request.resource.data.ownerId == userId
+          && isValidExerciseScore(request.resource.data, lessonId);
+        allow update: if isOwner(userId)
+          && areImmutableFieldsUnchanged(['ownerId', 'lessonId'])
+          && request.resource.data.ownerId == userId
+          && isValidExerciseScore(request.resource.data, lessonId);
+      }
+
+      match /examHistory/{examId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && request.resource.data.ownerId == userId
+          && isValidExamAttempt(request.resource.data);
+        allow update: if false;
+      }
+    }
+
+    match /vocabNotes/{noteId} {
+      allow get, list: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidVocabNote(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidVocabNote(request.resource.data);
+      allow delete: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

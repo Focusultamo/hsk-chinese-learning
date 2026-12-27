@@ -1,4 +1,5 @@
-import { state, saveProgress, wordKey, getLevelInfo, isSavedInNotebook } from "../state.js";
+import { state, wordKey, getLevelInfo, isSavedInNotebook } from "../state.js";
+import { syncProgressField } from "../cloud-sync.js";
 import { esc, renderPinyin } from "../utils.js";
 
 export function renderVocabBankView(root) {
@@ -85,9 +86,8 @@ export function handleVocabBankClick(e, { render }) {
   const vbKnown = e.target.closest("[data-vb-known]");
   if (vbKnown) {
     const k = vbKnown.dataset.vbKnown;
-    state.progress.knownWords[k] = !state.progress.knownWords[k];
-    saveProgress();
-    render();
+    const nextVal = !state.progress.knownWords[k];
+    syncProgressField("knownWords", k, nextVal);
     return true;
   }
   const vbFilter = e.target.closest("[data-vb-filter]");
