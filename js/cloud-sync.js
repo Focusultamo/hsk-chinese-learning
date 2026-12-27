@@ -1,9 +1,14 @@
 import { STORAGE_KEY, THEME_KEY } from "./config.js";
+import { FIREBASE_CONFIG } from "./firebase-config.js";
 import { state, createEmptyProgress } from "./state.js";
 import { convertNumericPinyin, showToast } from "./utils.js";
 import {
   initializeApp,
-  getAuth,
+  initializeAuth,
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
@@ -51,11 +56,13 @@ let unsubProgress = null;
 let unsubScores = null;
 let unsubExams = null;
 let unsubNotes = null;
-let initPromise = null;
+let authListenerBound = false;
+let signInInFlight = null;
 let activeMigrationPromise = null;
 let activeMigrationUid = null;
 let baselineReadyUid = null;
 let onChangeCallback = null;
+let onAuthSlotCallback = null;
 let onThemeCallback = null;
 
 function buildAuthInfo() {
@@ -545,10 +552,29 @@ function startListeners(uid) {
   );
 }
 
-export function initCloudSync({ onStateChange, onApplyTheme }) {
+function ensureFirebaseInitialized() {
+  if (auth && db) return true;
+  const inline = window.__HSK_INLINE_DATA__;
+  const baseConfig = (inline && inline["firebase-applet-config.json"]) || FIREBASE_CONFIG;
+  const host = window.location.hostname;
+  const useSameOriginAuth = host.endsWith(".run.app") || host.endsWith(".cloud.run");
+  const effectiveConfig = useSameOriginAuth
+    ? { ...baseConfig, authDomain: window.location.host }
+    : baseConfig;
+
+  app = initializeApp(effectiveConfig);
+  auth = initializeAuth(app, {
+    persistence: [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence],
+    popupRedirectResolver: browserPopupRedirectResolver
+  });
+  db = getFirestore(app, effectiveConfig.firestoreDatabaseId);
+  return true;
+}
+
+export function initCloudSync({ onStateChange, onAuthSlotChange, onApplyTheme }) {
   onChangeCallback = onStateChange;
+  onAuthSlotCallback = onAuthSlotChange || onStateChange;
   onThemeCallback = onApplyTheme;
-  if (initPromise) return initPromise;
 
   // Normalize 127.0.0.1 to localhost so Google Sign-In popup uses an authorized domain.
   if (window.location.hostname === "127.0.0.1") {
@@ -558,119 +584,146 @@ export function initCloudSync({ onStateChange, onApplyTheme }) {
     return Promise.resolve();
   }
 
-  initPromise = (async () => {
-    try {
-      const inline = window.__HSK_INLINE_DATA__;
-      const config = inline && inline["firebase-applet-config.json"]
-        ? inline["firebase-applet-config.json"]
-        : await fetch("firebase-applet-config.json").then((r) => {
-            if (!r.ok) throw new Error(`Config load failed (${r.status})`);
-            return r.json();
-          });
+  try {
+    ensureFirebaseInitialized();
+  } catch (err) {
+    console.error("Firebase initialization failed:", err);
+    state.auth.ready = true;
+    state.auth.syncStatus = "error";
+    state.auth.error = "ไม่สามารถเชื่อมต่อระบบซิงก์ได้ชั่วคราว กรุณารีเฟรชหน้าเว็บ";
+    if (onChangeCallback) onChangeCallback();
+    return Promise.resolve();
+  }
 
-      app = initializeApp(config);
-      auth = getAuth(app);
-      db = getFirestore(app, config.firestoreDatabaseId);
+  if (authListenerBound) return auth.authStateReady();
+  authListenerBound = true;
 
-      onAuthStateChanged(auth, async (user) => {
-        stopListeners();
-        if (!user) {
-          baselineReadyUid = null;
-          state.auth.user = null;
-          state.auth.ready = true;
-          state.auth.syncStatus = "signed_out";
-          state.auth.error = "";
-          state.progress = createEmptyProgress();
-          state.nbQuiz = null;
-          if (onChangeCallback) onChangeCallback();
-          return;
-        }
-
-        if (baselineReadyUid !== user.uid) baselineReadyUid = null;
-        state.auth.user = {
-          uid: user.uid,
-          displayName: user.displayName || "",
-          email: user.email || "",
-          photoURL: user.photoURL || ""
-        };
-        state.auth.ready = true;
-        state.auth.syncStatus = "syncing";
-        state.auth.error = "";
-        state.auth.popupFallbackUrl = "";
-        if (onChangeCallback) onChangeCallback();
-
-        const ok = await ensureBaselineReady(user.uid);
-        if (ok && auth.currentUser && auth.currentUser.uid === user.uid) {
-          startListeners(user.uid);
-        }
-      });
-    } catch (err) {
-      console.error("Firebase initialization failed:", err);
+  onAuthStateChanged(auth, async (user) => {
+    stopListeners();
+    if (!user) {
+      baselineReadyUid = null;
+      state.auth.user = null;
       state.auth.ready = true;
-      state.auth.syncStatus = "error";
-      state.auth.error = "ไม่สามารถเชื่อมต่อระบบซิงก์ได้ชั่วคราว";
+      state.auth.syncStatus = "signed_out";
+      state.progress = createEmptyProgress();
+      state.nbQuiz = null;
       if (onChangeCallback) onChangeCallback();
+      return;
     }
-  })();
 
-  return initPromise;
+    if (baselineReadyUid !== user.uid) baselineReadyUid = null;
+    state.auth.user = {
+      uid: user.uid,
+      displayName: user.displayName || "",
+      email: user.email || "",
+      photoURL: user.photoURL || ""
+    };
+    state.auth.ready = true;
+    state.auth.syncStatus = "syncing";
+    state.auth.error = "";
+    state.auth.popupFallbackUrl = "";
+    if (onChangeCallback) onChangeCallback();
+
+    const ok = await ensureBaselineReady(user.uid);
+    if (ok && auth.currentUser && auth.currentUser.uid === user.uid) {
+      startListeners(user.uid);
+    }
+  });
+
+  return auth.authStateReady().then(() => {
+    if (!state.auth.ready) {
+      state.auth.ready = true;
+      if (onAuthSlotCallback) onAuthSlotCallback();
+    }
+  });
 }
 
-export async function signInWithGoogle() {
-  if (!auth) await initPromise;
-  if (!auth) return null;
+let lastSignInTapAt = 0;
+
+export function signInWithGoogle() {
+  const now = Date.now();
+  if (signInInFlight && now - lastSignInTapAt < 1500) return signInInFlight;
+  lastSignInTapAt = now;
 
   const standaloneUrl = new URL(window.location.href);
   if (standaloneUrl.hostname === "127.0.0.1") {
     standaloneUrl.hostname = "localhost";
     window.location.replace(standaloneUrl.toString());
-    return null;
+    return Promise.resolve(null);
   }
 
   if (window.self !== window.top) {
     state.auth.popupFallbackUrl = standaloneUrl.toString();
     state.auth.error = "กรุณาเปิดหน้าเว็บในแท็บเบราว์เซอร์เต็มจอเพื่อเข้าสู่ระบบด้วย Google";
-    if (onChangeCallback) onChangeCallback();
-    return null;
+    if (onAuthSlotCallback) onAuthSlotCallback();
+    return Promise.resolve(null);
   }
+
+  try {
+    ensureFirebaseInitialized();
+  } catch (err) {
+    console.error("Firebase init failed before sign-in:", err);
+    state.auth.syncStatus = "error";
+    state.auth.error = "ไม่สามารถเริ่มระบบเข้าสู่ระบบได้ กรุณารีเฟรชหน้าเว็บ";
+    if (onAuthSlotCallback) onAuthSlotCallback();
+    return Promise.resolve(null);
+  }
+
+  // Call signInWithPopup synchronously inside the user tap/click stack before any await
+  // or full DOM re-render so iOS/iPadOS/macOS Safari preserves the user-gesture token.
+  const provider = new GoogleAuthProvider();
+  const popupPromise = signInWithPopup(auth, provider);
 
   state.auth.error = "";
   state.auth.popupFallbackUrl = "";
   state.auth.syncStatus = "syncing";
-  if (onChangeCallback) onChangeCallback();
+  if (onAuthSlotCallback) onAuthSlotCallback();
 
-  try {
-    const provider = new GoogleAuthProvider();
-    const cred = await signInWithPopup(auth, provider);
-    await ensureBaselineReady(cred.user.uid);
-    showToast(`☁️ เข้าสู่ระบบแล้ว (${cred.user.email || cred.user.displayName}) — ซิงก์ทุกอุปกรณ์อัตโนมัติ`, false);
-    return cred.user;
-  } catch (err) {
-    const code = err && err.code ? err.code : "";
-    if (
-      code === "auth/popup-blocked" ||
-      code === "auth/popup-closed-by-user" ||
-      code === "auth/cancelled-popup-request" ||
-      code === "auth/unauthorized-domain"
-    ) {
-      state.auth.popupFallbackUrl = standaloneUrl.toString();
-      state.auth.error =
-        code === "auth/unauthorized-domain"
-          ? "โดเมนนี้กำลังรอการอนุญาตเข้าสู่ระบบ (รอประมาณ 1 นาทีแล้วรีเฟรช)"
-          : "หน้าต่างเข้าสู่ระบบถูกปิดหรือถูกบล็อก — กดปุ่มเปิดในเบราว์เซอร์เพื่อเข้าสู่ระบบได้";
-    } else {
-      state.auth.error = err instanceof Error ? err.message : "เข้าสู่ระบบไม่สำเร็จ";
-    }
-    state.auth.syncStatus = "signed_out";
-    if (onChangeCallback) onChangeCallback();
-    return null;
-  }
+  const run = popupPromise
+    .then(async (cred) => {
+      await ensureBaselineReady(cred.user.uid);
+      showToast(`☁️ เข้าสู่ระบบแล้ว (${cred.user.email || cred.user.displayName}) — ระบบจะจำการเข้าสู่ระบบให้อัตโนมัติ`, false);
+      return cred.user;
+    })
+    .catch((err) => {
+      console.error("Google Sign-In error:", err);
+      const code = err && err.code ? err.code : "";
+      if (code === "auth/popup-blocked") {
+        state.auth.popupFallbackUrl = standaloneUrl.toString();
+        state.auth.error = "Safari/เบราว์เซอร์บล็อกหน้าต่างเข้าสู่ระบบ — กดปุ่มลองใหม่ หรือไปที่ การตั้งค่า > Safari > ปิด 'ปิดกั้นหน้าต่างที่แสดงขึ้น' (Block Pop-ups) [auth/popup-blocked]";
+      } else if (code === "auth/popup-closed-by-user") {
+        state.auth.popupFallbackUrl = "";
+        state.auth.error = "หน้าต่างเข้าสู่ระบบถูกปิดก่อนเสร็จ — กดปุ่ม 'ลองเข้าสู่ระบบอีกครั้ง' เพื่อเข้าสู่ระบบใหม่ได้เลย";
+      } else if (code === "auth/cancelled-popup-request") {
+        state.auth.error = "";
+      } else if (code === "auth/unauthorized-domain") {
+        state.auth.popupFallbackUrl = standaloneUrl.toString();
+        state.auth.error = `โดเมนนี้ (${window.location.hostname}) กำลังรอการอนุญาตเข้าสู่ระบบ ลองรีเฟรชแล้วกดใหม่ [auth/unauthorized-domain]`;
+      } else if (code === "auth/network-request-failed") {
+        state.auth.error = "เชื่อมต่ออินเทอร์เน็ตไม่ได้ชั่วคราว กรุณาตรวจสอบเครือข่ายแล้วลองใหม่ [auth/network-request-failed]";
+      } else {
+        const detail = code || (err instanceof Error ? err.message : "unknown");
+        state.auth.popupFallbackUrl = standaloneUrl.toString();
+        state.auth.error = `เข้าสู่ระบบไม่สำเร็จ (${detail}) — ลองเปิดหน้านี้ในแท็บ Safari เต็มจอแล้วกดเข้าสู่ระบบอีกครั้ง`;
+      }
+      state.auth.syncStatus = auth && auth.currentUser ? "synced" : "signed_out";
+      if (onChangeCallback) onChangeCallback();
+      return null;
+    })
+    .finally(() => {
+      if (signInInFlight === run) signInInFlight = null;
+    });
+
+  signInInFlight = run;
+  return run;
 }
 
 export async function signOutAccount() {
   if (!auth) return;
   stopListeners();
   baselineReadyUid = null;
+  state.auth.error = "";
+  state.auth.popupFallbackUrl = "";
   try {
     await signOut(auth);
     showToast("ออกจากระบบแล้ว", false);
@@ -679,16 +732,34 @@ export async function signOutAccount() {
   }
 }
 
-export async function ensureSignedInForSave() {
-  if (!auth) await initPromise;
-  if (auth && auth.currentUser) {
-    const ready = await ensureBaselineReady(auth.currentUser.uid);
-    return ready ? auth.currentUser : null;
+export function ensureSignedInForSave() {
+  try {
+    ensureFirebaseInitialized();
+  } catch (_) {
+    return Promise.resolve(null);
   }
-  const user = await signInWithGoogle();
-  if (!user) return null;
-  const ready = await ensureBaselineReady(user.uid);
-  return ready ? user : null;
+  if (auth && auth.currentUser) {
+    return ensureBaselineReady(auth.currentUser.uid).then((ready) => (ready ? auth.currentUser : null));
+  }
+  if (state.auth.ready) {
+    // Invoke synchronously inside the user tap so Safari does not block the popup.
+    return signInWithGoogle().then(async (user) => {
+      if (!user) return null;
+      const ready = await ensureBaselineReady(user.uid);
+      return ready ? user : null;
+    });
+  }
+  // Session is still restoring from localStorage (<5ms) — wait first so we never re-prompt a signed-in user.
+  return auth.authStateReady().then(async () => {
+    if (auth && auth.currentUser) {
+      const ready = await ensureBaselineReady(auth.currentUser.uid);
+      return ready ? auth.currentUser : null;
+    }
+    const user = await signInWithGoogle();
+    if (!user) return null;
+    const ready = await ensureBaselineReady(user.uid);
+    return ready ? user : null;
+  });
 }
 
 export function isSignedIn() {

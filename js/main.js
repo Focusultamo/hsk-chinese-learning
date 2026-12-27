@@ -31,12 +31,18 @@ const NON_LEVEL_MODES = new Set(["core600", "radicals", "notebook"]);
 function renderSyncAccountSlot() {
   const slot = document.getElementById("sync-auth-slot");
   if (!slot) return;
-  const { user, syncStatus, menuOpen } = state.auth;
+  const { ready, user, syncStatus, menuOpen } = state.auth;
+
+  if (!ready && !user) {
+    slot.innerHTML = `<span class="badge badge-neutral" style="font-size:12px;">⏳ กำลังเชื่อมบัญชี...</span>`;
+    return;
+  }
 
   if (!user) {
+    const busy = syncStatus === "syncing";
     slot.innerHTML = `
       <button class="btn btn-sm btn-primary sync-signin-btn" data-auth-signin="1" type="button" title="เข้าสู่ระบบด้วย Google เพื่อซิงก์สมุดจดศัพท์และบทเรียนข้ามทุกอุปกรณ์">
-        ☁️ เข้าสู่ระบบด้วย Google
+        ${busy ? "⏳ กำลังเปิดหน้าต่าง Google..." : "☁️ เข้าสู่ระบบด้วย Google"}
       </button>
     `;
     return;
@@ -63,6 +69,7 @@ function renderSyncAccountSlot() {
                  <span class="sync-dot ${dotClass}" aria-hidden="true"></span>
                  <span>${esc(statusText)}</span>
                </div>
+               <div style="font-size:11.5px;color:var(--text-faint);margin-top:4px;">✓ จำการเข้าสู่ระบบบนอุปกรณ์นี้ให้อัตโนมัติ</div>
                <button class="btn btn-sm" style="width:100%;justify-content:center;margin-top:8px;" data-auth-signout="1" type="button">ออกจากระบบ</button>
              </div>`
           : ""
@@ -74,7 +81,7 @@ function renderSyncAccountSlot() {
 function renderAuthBanner() {
   const slot = document.getElementById("auth-banner-slot");
   if (!slot) return;
-  const { error, popupFallbackUrl } = state.auth;
+  const { error, popupFallbackUrl, user } = state.auth;
   if (!error && !popupFallbackUrl) {
     slot.innerHTML = "";
     return;
@@ -84,9 +91,10 @@ function renderAuthBanner() {
       <div class="auth-banner-inner">
         <span>⚠️ ${esc(error || "ไม่สามารถเปิดหน้าต่างเข้าสู่ระบบได้")}</span>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${!user ? `<button class="btn btn-sm btn-primary" data-auth-signin="1" type="button">ลองเข้าสู่ระบบอีกครั้ง</button>` : ""}
           ${
             popupFallbackUrl
-              ? `<a class="btn btn-sm btn-primary" href="${esc(popupFallbackUrl)}" target="_blank" rel="noopener noreferrer">เปิดในเบราว์เซอร์เพื่อเข้าสู่ระบบ ↗</a>`
+              ? `<a class="btn btn-sm" href="${esc(popupFallbackUrl)}" target="_blank" rel="noopener noreferrer">เปิดในเบราว์เซอร์เต็มจอ ↗</a>`
               : ""
           }
           <button class="btn btn-sm" data-auth-dismiss="1" type="button">ปิด</button>
@@ -390,6 +398,10 @@ document.addEventListener("submit", (e) => {
 async function init() {
   initCloudSync({
     onStateChange: render,
+    onAuthSlotChange: () => {
+      renderSyncAccountSlot();
+      renderAuthBanner();
+    },
     onApplyTheme: (theme) => applyTheme(theme, false)
   });
   if ("speechSynthesis" in window && window.speechSynthesis.getVoices) window.speechSynthesis.getVoices();

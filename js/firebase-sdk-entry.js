@@ -1,7 +1,11 @@
 // Tree-shaken browser bundle entrypoint for Firebase Web SDK (Auth + Firestore).
 export { initializeApp } from "firebase/app";
 export {
-  getAuth,
+  initializeAuth,
+  browserLocalPersistence,
+  indexedDBLocalPersistence,
+  browserSessionPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
